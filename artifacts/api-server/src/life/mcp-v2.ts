@@ -96,10 +96,13 @@ export function registerLitV2Tools(tool: Tool) {
   tool('suggestions', '"제안만" 규칙들이 지금 바꾸고 싶은 것. accept 로 하나씩 적용.', {accept: z.object({rule: z.string(), item: z.string()}).optional()}, async ({accept}, owner) => accept ? acceptSuggestion(owner, accept.rule, accept.item) : {plans: await listSuggestions(owner)});
   tool('tidy', '정리 도우미: 비슷한 이름의 속성, 안 쓰는 속성, 태그 없는 항목, 항목 없는 DB. merge 를 주면 속성을 합친다(값·필터·규칙·계산이 따라감).',
     {merge: z.object({from: z.string(), into: z.string()}).optional()}, async ({merge}, owner) => merge ? mergeProperties(owner, merge.from, merge.into) : tidyReport(await loadWorkspace(owner)));
-  tool('save_pages', '페이지·위젯·부품 배치를 바꾼다(전체 pages 를 보낸다, 새 버전). 위젯 id·부품 id가 없으면 만든다. skin 은 바꿀 값만.',
+  tool('save_pages', '페이지·위젯·부품 배치를 바꾼다(전체 pages 를 순서대로 보낸다, 새 버전). 이미 있는 페이지를 그대로 두려면 {id}만 보낸다(widgets를 빼면 지금 내용 유지, name을 빼면 이름 유지). 위젯 id·부품 id가 없으면 만든다. skin 은 바꿀 값만.',
     {pages: z.array(z.record(z.unknown())).max(20), skin: z.record(z.unknown()).optional()}, async ({pages, skin}, owner) => {
       const cur = (await getScreen(owner)).body as v2.ScreenBody;
-      const withIds = pages.map(p => ({...p, id: typeof p.id === 'string' && /^[a-z0-9]{1,16}$/.test(p.id) ? p.id : localId(),
+      // A page sent as {id} (no widgets) stays as it is: the connector sees pages only in summary, so it can reorder
+      // or add pages without rewriting the ones it does not touch.
+      const kept = (p: Record<string, unknown>) => { const old = cur.pages.find(x => x.id === p.id); return old ? {...old, ...p, widgets: p.widgets ?? old.widgets} : p; };
+      const withIds = pages.map(kept).map(p => ({...p, id: typeof p.id === 'string' && /^[a-z0-9]{1,16}$/.test(p.id) ? p.id : localId(),
         widgets: ((p.widgets as Record<string, unknown>[] | undefined) ?? []).map(w => ({...w, id: typeof w.id === 'string' && /^[a-z0-9]{1,16}$/.test(w.id) ? w.id : localId(),
           parts: ((w.parts as Record<string, unknown>[] | undefined) ?? []).map(x => ({...x, id: typeof x.id === 'string' && /^[a-z0-9]{1,16}$/.test(x.id) ? x.id : localId()}))}))}));
       const next = v2.ScreenBody.safeParse({...cur, pages: withIds, skin: {...cur.skin, ...(skin ?? {})}});

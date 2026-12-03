@@ -1,3 +1,4 @@
+import {getScreen} from './v2.ts';
 import {test, before} from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
@@ -33,6 +34,11 @@ test('Claude can read the grammar, install a template with its requirements, wri
   assert.equal((await call<{items: {title: string}[]}>('query_items', {source: {dbs: [daily.id]}})).items[0]!.title, '저녁 산책');
   const pages = await call<{pages: {name: string}[]}>('save_pages', {pages: [{name: '새 페이지', widgets: [{title: '목록', parts: [{kind: 'checklist', view: {dbs: [daily.id], period: 'day'}}]}]}]});
   assert.deepEqual(pages.pages.map(p => p.name), ['새 페이지']);
+  const first = (await getScreen(owner)).body as {pages: {id: string; widgets: {parts: {view: {period: string}}[]}[]}[]};
+  const again = await call<{pages: {id: string; name: string}[]}>('save_pages', {pages: [{name: '앞 페이지', widgets: []}, {id: first.pages[0]!.id}]});
+  assert.deepEqual(again.pages.map(p => p.name), ['앞 페이지', '새 페이지'], 'a page sent as {id} keeps its name');
+  const kept = ((await getScreen(owner)).body as typeof first).pages[1]!;
+  assert.equal(kept.widgets[0]!.parts[0]!.view.period, 'day', '…and its widgets and parts as they were');
 });
 
 test('the old planner\'s records can be cleared on request', async () => {

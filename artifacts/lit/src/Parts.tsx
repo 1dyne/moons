@@ -1,10 +1,10 @@
 import {useEffect, useMemo, useState, type DragEvent} from 'react';
 import {addDays, v2} from '@workspace/life-contract';
-import {aggregate, evalSignal, itemDay, matchesAll, nest, parseCapture, periodRange, query, title, value, type Ctx, type Item, type Workspace} from '@workspace/lit-core';
+import {aggregate, doneMeaning, evalSignal, itemDay, matchesAll, nest, parseCapture, periodRange, query, title, value, type Ctx, type Item, type Workspace} from '@workspace/lit-core';
 import {useLit} from './store.tsx';
-import {checkGlyph, newItemBody, nextDone, propsForItem, roleProp} from './model.ts';
+import {checkGlyph, newItemBody, nextDone, optionOf, propsForItem, roleProp} from './model.ts';
 import {ItemSheet} from './Item.tsx';
-import {clock, fmt, nameOf, optionColor, ValueInput} from './ui.tsx';
+import {Burst, clock, fmt, nameOf, optionColor, ValueInput} from './ui.tsx';
 
 // Parts (부품): each one reads or writes items through the shared engine. A part knows databases and properties
 // only by id and roles by meaning; the user decided everything else.
@@ -106,7 +106,10 @@ function Lines({part, day, check}: PartProps & {check: boolean}) {
         return <li key={it.id} className={`line ${depth ? 'sub' : ''} ${lk.cls} ${flash[it.id] ? `fx-${flash[it.id]}` : ''}`} style={{...(lk.color ? {'--look': `var(--c-${lk.color})`} : {}), paddingLeft: depth * 20} as React.CSSProperties}
           draggable onDragStart={() => setDrag(it.id)} onDragOver={e => e.preventDefault()} onDrop={e => drop(e, it, list)}>
           {v.nest && <button className="fold" aria-label={folded.has(it.id) ? '하위 펼치기' : '하위 접기'} style={{visibility: hasKids ? 'visible' : 'hidden'}} onClick={() => setFolded(f => { const n = new Set(f); if (n.has(it.id)) n.delete(it.id); else n.add(it.id); return n; })}>{folded.has(it.id) ? '▸' : '▾'}</button>}
-          {check && <button className="check" aria-label="달성 단계 바꾸기" onClick={() => { const n = nextDone(ws, it); if (n) void setValues(it, n); }}>{checkGlyph(ws, it) || '○'}</button>}
+          {check && (() => { const m = doneMeaning(ws, it), opt = optionOf(ws, it); return <button className={`check m-${m ?? 'none'} ${opt ? `c-${opt.color}` : ''}`} aria-label={`달성 단계 바꾸기${opt ? ` (지금: ${opt.name})` : ''}`} title={opt?.name} onClick={() => { const n = nextDone(ws, it); if (n) void setValues(it, n); }}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">{m === 'skip' ? <path d="M7 7l10 10M17 7L7 17" /> : <path d="M5 12.5l4.5 4.5L19 7.5" />}</svg>
+            {flash[it.id] && /^(sparkle|pop|celebrate|confetti)$/.test(flash[it.id]!) && <Burst />}
+          </button>; })()}
           <button className="line-title" onClick={() => setOpened(it.id)}>{title(ws, it) || <span className="muted">(이름 없음)</span>}</button>
           <span className="line-props">{v.show.map(pid => { const p = ws.properties.get(pid), val = value(ws, it, pid), t = fmt(ws, p, val); return t ? <span key={pid} className={`pv c-${optionColor(p, val)}`}>{t}</span> : null; })}</span>
           {s && en && <button className={`stamp ${running ? 'on' : ''}`} aria-label={running ? '끝' : '시작'} onClick={() => void setValues(it, running ? {[en.id]: new Date().toISOString()} : {[s.id]: new Date().toISOString(), [en.id]: null})}>{running ? '■' : '▶'}</button>}
@@ -122,7 +125,7 @@ function Lines({part, day, check}: PartProps & {check: boolean}) {
   </div>;
 }
 function LineMenu({item, edit, day, nestProp, close}: {item: Item; edit: string[]; day: string; nestProp?: string | null; close: () => void}) {
-  const {ws, setValues, save, remove} = useLit(), [child, setChild] = useState('');
+  const {ws, ctx, setValues, save, remove} = useLit(), [child, setChild] = useState('');
   const d = roleProp(ws, 'day', item.body.dbs);
   return <div className="line-menu">
     {nestProp && <form className="row" onSubmit={async e => { e.preventDefault(); const t = child.trim(); if (!t) return; setChild('');
@@ -131,6 +134,7 @@ function LineMenu({item, edit, day, nestProp, close}: {item: Item; edit: string[
       <input value={child} onChange={e => setChild(e.target.value)} placeholder="+ 하위 항목" aria-label="하위 항목 추가" autoFocus /><button className="small" type="submit">추가</button></form>}
     {edit.map(pid => ws.properties.get(pid)).filter(p => p && p.body.kind !== 'formula').map(p => <label key={p!.id}><span className="k">{p!.body.name}</span><ValueInput p={p!} item={item} value={item.body.values[p!.id] ?? null} onChange={val => setValues(item, {[p!.id]: val})} /></label>)}
     <div className="row wrap">
+      {d && itemDay(ws, item) !== ctx.today && <button className="small" onClick={() => { void setValues(item, {[d.id]: ctx.today}); close(); }}>오늘로</button>}
       {d && <button className="small" onClick={() => { void setValues(item, {[d.id]: addDays(itemDay(ws, item) || day, 1)}); close(); }}>내일로</button>}
       {d && <input type="date" aria-label="날짜 옮기기" value={itemDay(ws, item)} onChange={e => { if (e.target.value) void setValues(item, {[d.id]: e.target.value}); }} />}
       <button className="small" onClick={() => { void save('item', {...item.body, archived: true}, item.id); close(); }}>보관</button>
@@ -216,13 +220,14 @@ function metricValue(ws: Workspace, part: v2.Part, ctx: Ctx, day: string) {
 function Metric({part, day}: PartProps) {
   const {ws, ctx} = useLit(), {v, target, met} = metricValue(ws, part, ctx, day);
   const n = typeof v === 'number' ? v : null, p = part.of ? ws.properties.get(part.of) : undefined;
-  const pct = n !== null && typeof target === "number" && target ? Math.max(0, Math.min(100, n / target * 100)) : null;
+  const pct = n !== null && typeof target === "number" && target ? Math.max(0, Math.min(100, n / target * 100)) : part.show === 'moon' && n !== null && part.agg === 'doneRatio' ? Math.max(0, Math.min(100, n)) : null;
   const light = part.show === 'light' && n !== null ? (part.green !== null && n >= part.green ? 'green' : part.red !== null && n <= part.red ? 'red' : 'amber') : '';
   const label = part.label || (part.signal ? nameOf(ws, part.signal) : '');
   return <div className={`metric show-${part.show} ${met ? 'met' : ''}`}>
     {part.show === 'light' && <span className={`light ${light}`} aria-label={light} />}
+    {part.show === 'moon' ? <MoonFill pct={pct ?? 0} /> : null}
     {part.show === 'ring' && pct !== null ? <svg viewBox="0 0 36 36" className="ring"><circle cx="18" cy="18" r="15.9" /><circle cx="18" cy="18" r="15.9" className="fg" strokeDasharray={`${pct} 100`} /></svg> : null}
-    <span className="metric-n">{n === null ? (v === null ? '–' : fmt(ws, p, v)) : p?.body.kind === 'duration' ? fmt(ws, p, n) : `${Math.round(n * 100) / 100}${p?.body.unit ? ` ${p.body.unit}` : ''}`}{target !== null && part.show !== 'light' ? <small> / {target}</small> : null}</span>
+    <span className="metric-n">{n === null ? (v === null ? '–' : fmt(ws, p, v)) : p?.body.kind === 'duration' ? fmt(ws, p, n) : `${Math.round(n * 100) / 100}${p?.body.unit ? ` ${p.body.unit}` : part.agg === 'doneRatio' ? '%' : ''}`}{target !== null && part.show !== 'light' ? <small> / {target}</small> : null}</span>
     {label && <span className="metric-l">{label}{met ? ' ✓' : ''}</span>}
     {part.show === 'bar' && pct !== null && <div className="bar"><i style={{width: `${pct}%`}} /></div>}
   </div>;
@@ -340,3 +345,14 @@ function Capture({part, day}: PartProps) {
   </form>;
 }
 export {propsForItem};
+
+/** The lit moon, lit from below as the ratio grows; a full moon at the target. */
+function MoonFill({pct}: {pct: number}) {
+  const full = pct >= 100, id = useMemo(() => `mf${Math.random().toString(36).slice(2, 8)}`, []);
+  return <svg className={`moon-fill ${full ? 'full' : ''}`} viewBox="0 0 100 100" role="img" aria-label={`${Math.round(pct)}%`}>
+    <defs><clipPath id={id}><circle cx="50" cy="50" r="44" /></clipPath></defs>
+    <circle cx="50" cy="50" r="44" className="mf-dark" />
+    <g clipPath={`url(#${id})`}><rect className="mf-lit" x="0" y={100 - pct} width="100" height="100" /></g>
+    {full ? <g className="mf-eyes closed"><path d="M35 48q5-6 10 0" /><path d="M56 45q5-6 10 0" /></g> : <g className="mf-eyes"><circle cx="41" cy="48" r="3" /><circle cx="61" cy="45" r="3" /></g>}
+  </svg>;
+}

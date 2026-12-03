@@ -1,4 +1,4 @@
-import {useEffect, useState, type ReactNode} from 'react';
+import {useMemo, useEffect, useState, type ReactNode} from 'react';
 import {v2} from '@workspace/life-contract';
 import {title, type Item, type Prop, type Workspace} from '@workspace/lit-core';
 import {useLit} from './store.tsx';
@@ -32,7 +32,7 @@ export function Toasts() {
   const {toasts, flash} = useLit();
   return <>
     <div className="toasts" role="status">{toasts.map(t => <div key={t.id} className={`toast ${t.tone ?? ''}`}>{t.text}</div>)}</div>
-    {flash.__screen && <div className={`screen-fx fx-${flash.__screen}`} aria-hidden="true">{flash.__screen === 'celebrate' || flash.__screen === 'confetti' ? '🎉' : '✨'}</div>}
+    {flash.__screen && <ScreenEffect key={flash.__screen} name={flash.__screen} />}
   </>;
 }
 
@@ -144,3 +144,11 @@ export function SourceEditor({src, onChange}: {src: v2.Source; onChange: (s: v2.
     <div><span className="k">조건</span><CondEditor conds={src.where} onChange={where => onChange({...src, where})} /></div>
   </div>;
 }
+
+/** Effects (움직임) a rule asks for. Screen-wide: confetti · celebrate. On an item: sparkle · pop · bounce · glow · pulse · shake. */
+export function ScreenEffect({name}: {name: string}) {
+  const bits = useMemo(() => Array.from({length: 46}, (_, i) => ({l: Math.random() * 100, d: Math.random() * .5, s: .7 + Math.random() * .6, c: ['#f2c230', '#e8833a', '#3a66b8', '#4f9d5d', '#c4689a'][i % 5], r: Math.round(Math.random() * 360), x: Math.round(Math.random() * 80 - 40)})), []);
+  if (name !== 'confetti' && name !== 'celebrate') return <div className={`screen-fx fx-${name}`} aria-hidden="true" />;
+  return <div className="confetti" aria-hidden="true">{bits.map((b, i) => <i key={i} style={{left: `${b.l}%`, animationDelay: `${b.d}s`, background: b.c, '--r': `${b.r}deg`, '--x': `${b.x}px`, '--s': b.s} as React.CSSProperties} />)}</div>;
+}
+export const Burst = () => <span className="burst" aria-hidden="true">{Array.from({length: 8}, (_, i) => <i key={i} style={{'--a': `${i * 45}deg`} as React.CSSProperties} />)}</span>;

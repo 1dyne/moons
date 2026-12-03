@@ -210,10 +210,11 @@ export function PlanList({plans, accept}: {plans: Plan[]; accept?: (p: Plan) => 
 function ValuesEditor({values, onChange}: {values: Record<string, v2.ValueExpr>; onChange: (v: Record<string, v2.ValueExpr>) => void}) {
   const {ws} = useLit(), [add, setAdd] = useState('');
   return <div className="values">
-    {Object.entries(values).map(([pid, e]) => { const p = ws.properties.get(pid); const kind = 'set' in e ? 'set' : 'copy' in e ? 'copy' : 'now' in e ? 'now' : 'today' in e ? 'today' : 'link'; return <div key={pid} className="row">
+    {Object.entries(values).map(([pid, e]) => { const p = ws.properties.get(pid); const kind = 'set' in e ? 'set' : 'copy' in e ? 'copy' : 'now' in e ? 'now' : 'today' in e ? 'today' : 'add' in e ? 'add' : 'link'; return <div key={pid} className="row">
       <span className="k">{p?.body.name ?? '?'}</span>
-      <select value={kind} onChange={ev => { const k = ev.target.value; onChange({...values, [pid]: k === 'set' ? {set: null} : k === 'copy' ? {copy: pid} : k === 'now' ? {now: true} : k === 'today' ? {today: true} : {link: true}}); }}>
-        <option value="set">값</option><option value="copy">원래 항목의 같은 칸</option><option value="now">지금 시각</option><option value="today">오늘</option><option value="link">원래 항목과 연결</option></select>
+      <select value={kind} onChange={ev => { const k = ev.target.value; onChange({...values, [pid]: k === 'set' ? {set: null} : k === 'copy' ? {copy: pid} : k === 'now' ? {now: true} : k === 'today' ? {today: true} : k === 'add' ? {add: 1} : {link: true}}); }}>
+        <option value="set">값</option><option value="copy">원래 항목의 같은 칸</option><option value="now">지금 시각</option><option value="today">오늘</option><option value="link">원래 항목과 연결</option><option value="add">지금 값에 더하기</option></select>
+      {'add' in e && <input type="number" value={e.add} onChange={ev => onChange({...values, [pid]: {add: Number(ev.target.value) || 0}})} style={{width: 70}} />}
       {'set' in e && p && <ValueInput p={p} value={e.set} onChange={v => onChange({...values, [pid]: {set: v}})} />}
       {'copy' in e && <select value={e.copy} onChange={ev => onChange({...values, [pid]: {copy: ev.target.value}})}>{propList(ws).map(([i, n]) => <option key={i} value={i}>{n}</option>)}</select>}
       <button className="ghost small" onClick={() => { const x = {...values}; delete x[pid]; onChange(x); }}>✕</button></div>; })}

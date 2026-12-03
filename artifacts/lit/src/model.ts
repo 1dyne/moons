@@ -36,3 +36,9 @@ export function nextDone(ws: Workspace, item: Item): Record<string, v2.CellValue
 }
 export const checkGlyph = (ws: Workspace, item: Item) => { const m = doneMeaning(ws, item); return m === 'done' ? '●' : m === 'skip' ? '×' : m === 'open' ? '○' : ''; };
 export const newOptionId = () => Math.random().toString(36).slice(2, 8);
+/** The option the item's done property is on now (its name and colour), when that property is a select. */
+export function optionOf(ws: Workspace, item: Item) {
+  const p = roleProp(ws, 'done', item.body.dbs);
+  if (!p || p.body.kind !== 'select') return null;
+  return p.body.options.find(o => o.id === item.body.values[p.id]) ?? null;
+}

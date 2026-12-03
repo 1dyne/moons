@@ -232,3 +232,20 @@ test('sub-items: progress rolls up; parent and children move on their own; a use
   const plans = onItemWrite(before, withItem(before, b), t2, b, ctx);
   assert.deepEqual(plans.map(x => x.item), [mid.id]);
 });
+
+test('a day-start rule can bring yesterday’s unfinished lines to today and count how many times they came over', () => {
+  const p = planner(), times = prop('넘어온 횟수', 'number');
+  const a = rec('item', {dbs: [p.daily.id], values: {[p.title.id]: 'a', [p.day.id]: '2026-11-16', [p.state.id]: 'todo'}});
+  const b = rec('item', {dbs: [p.daily.id], values: {[p.title.id]: 'b', [p.day.id]: '2026-11-16', [p.state.id]: 'did'}});
+  const c = rec('item', {dbs: [p.daily.id], values: {[p.title.id]: 'c', [p.day.id]: '2026-11-10', [p.state.id]: 'todo', [times.id]: 2}});
+  const d = rec('item', {dbs: [p.daily.id], values: {[p.title.id]: 'd', [p.day.id]: '2026-11-16', [p.state.id]: 'todo', [times.id]: 2}});
+  const rule = rec('rule', {on: {kind: 'dayStart'}, source: {dbs: [p.daily.id], where: [{role: 'day', op: 'is', value: '@yesterday'}, {role: 'done', op: 'is', value: '@open'}]},
+    do: [{do: 'set', values: {[p.day.id]: {today: true}, [times.id]: {add: 1}}}]});
+  const ws = buildWorkspace([...Object.values(p), times, a, b, c, d, rule] as AnyRecord[]);
+  const plans = onMoment(ws, {kind: 'dayStart'}, ctx);
+  const byItem = Object.fromEntries(plans.flatMap(x => x.writes).flatMap(w => w.op === 'update' ? [[w.id, w.values]] : []));
+  assert.deepEqual(Object.keys(byItem).sort(), [a.id, d.id].sort(), 'only yesterday’s open lines');
+  assert.equal(byItem[a.id]![p.day.id], '2026-11-17');
+  assert.equal(byItem[a.id]![times.id], 1);
+  assert.equal(byItem[d.id]![times.id], 3);
+});

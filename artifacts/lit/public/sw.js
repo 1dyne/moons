@@ -1,8 +1,8 @@
 // Installable app shell. Pages and code are cached so the planner opens without a connection;
 // reads fall back to the last copy, and writes made offline wait in the page's queue (src/offline.ts).
-const CACHE = 'lit2-v2';
+const CACHE = 'lit2-v3';
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/manifest.webmanifest', '/icon.svg'])).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/badge-96.png'])).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -32,7 +32,7 @@ self.addEventListener('fetch', event => {
 // Reminders: the server sends {title, body, tag, url}; a tap opens (or focuses) lit on 홈.
 self.addEventListener('push', event => {
   let d = {}; try { d = event.data ? event.data.json() : {}; } catch { d = {title: 'lit', body: event.data ? event.data.text() : ''}; }
-  event.waitUntil(self.registration.showNotification(d.title || 'lit', {body: d.body || '', tag: d.tag || 'lit', renotify: true, icon: '/icon.svg', badge: '/icon.svg', data: {url: d.url || '/'}}));
+  event.waitUntil(self.registration.showNotification(d.title || 'lit', {body: d.body || '', tag: d.tag || 'lit', renotify: true, icon: '/icon-192.png', badge: '/badge-96.png', data: {url: d.url || '/'}}));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();

@@ -32,14 +32,15 @@ export type Effect =
   | {kind: 'goTo'; page: string; item: string | null};
 export type Plan = {rule: string; mode: 'auto' | 'suggest'; item: string | null; writes: Write[]; effects: Effect[]};
 
-function resolve(ws: Workspace, e: v2.ValueExpr, item: Item | null, ctx: Ctx): V {
+function resolve(ws: Workspace, prop: string, e: v2.ValueExpr, item: Item | null, ctx: Ctx): V {
   if ('set' in e) return e.set;
+  if ('add' in e) { const cur = item ? Number(item.body.values[prop] ?? 0) : 0; return (Number.isFinite(cur) ? cur : 0) + e.add; }
   if ('now' in e) return ctx.now.toISOString();
   if ('today' in e) return ctx.today;
   if ('link' in e) return item ? [item.id] : null;
   return item ? value(ws, item, e.copy) : null;
 }
-const resolveAll = (ws: Workspace, vals: Record<string, v2.ValueExpr>, item: Item | null, ctx: Ctx) => Object.fromEntries(Object.entries(vals).map(([k, e]) => [k, resolve(ws, e, item, ctx)]));
+const resolveAll = (ws: Workspace, vals: Record<string, v2.ValueExpr>, item: Item | null, ctx: Ctx) => Object.fromEntries(Object.entries(vals).map(([k, e]) => [k, resolve(ws, k, e, item, ctx)]));
 const fill = (ws: Workspace, text: string, item: Item | null) => text.replaceAll('{title}', item ? title(ws, item) : '');
 
 /** One rule run on one item (or on nothing, for a rule without a source). Writes that change nothing are dropped. */

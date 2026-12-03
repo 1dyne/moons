@@ -100,8 +100,13 @@ export function LitProvider({children, fallback}: {children: ReactNode; fallback
   const runEffects = useCallback((effects: Effect[]) => {
     for (const e of effects) {
       if (e.kind === 'notify') toast(e.text);
-      else if (e.kind === 'effect' && e.item) { const k = e.item, n = e.name; setFlash(f => ({...f, [k]: n})); setTimeout(() => setFlash(f => { const x = {...f}; delete x[k]; return x; }), 1600); }
-      else if (e.kind === 'effect') { setFlash(f => ({...f, __screen: e.name})); setTimeout(() => setFlash(f => { const x = {...f}; delete x.__screen; return x; }), 1800); }
+      else if (e.kind === 'effect') {
+        // A rule's effect (움직임): on the item it is about, and the big ones over the whole screen too.
+        const wide = e.name === 'confetti' || e.name === 'celebrate' || !e.item;
+        if (e.item) { const k = e.item, n = e.name; setFlash(f => ({...f, [k]: n})); setTimeout(() => setFlash(f => { const x = {...f}; delete x[k]; return x; }), 1600); }
+        if (wide) { setFlash(f => ({...f, __screen: e.name})); setTimeout(() => setFlash(f => { const x = {...f}; delete x.__screen; return x; }), 3000); }
+        try { navigator.vibrate?.(wide ? [18, 50, 18, 50, 30] : 12); } catch { /* */ }
+      }
       else if (e.kind === 'openForm') setForm(e);
       else if (e.kind === 'goTo') setPage(e.page, e.item);
     }

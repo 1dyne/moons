@@ -120,6 +120,7 @@ export const ValueExpr = z.union([
   z.object({now: z.literal(true)}),     // this moment (datetime)
   z.object({today: z.literal(true)}),   // this planner day (date)
   z.object({link: z.literal(true)}),    // a relation to the item that started the rule
+  z.object({add: z.number().finite()}), // this item's own number in that property, plus n (counting: how many times…)
 ]);
 export type ValueExpr = z.infer<typeof ValueExpr>;
 export const Action = z.discriminatedUnion('do', [
@@ -179,7 +180,7 @@ export const Part = z.object({
   agg: z.enum(AGGREGATES).default('count'),
   of: recordId.nullable().default(null),
   signal: recordId.nullable().default(null),          // metric: show a signal; cards: the property holding each item's signal
-  show: z.enum(['number', 'bar', 'ring', 'light']).default('number'),
+  show: z.enum(['number', 'bar', 'ring', 'light', 'moon']).default('number'),
   target: z.number().finite().nullable().default(null),
   green: z.number().finite().nullable().default(null), red: z.number().finite().nullable().default(null),
   steps: z.array(z.object({name: z.string().max(30), min: z.number().int().min(1).max(600)})).max(6).default([]),

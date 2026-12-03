@@ -37,10 +37,16 @@ export function PageView() {
   const move = (id: string, d: number) => { const i = pg.widgets.findIndex(w => w.id === id), j = i + d; if (j < 0 || j >= pg.widgets.length) return; const l = [...pg.widgets]; [l[i], l[j]] = [l[j]!, l[i]!]; void putPage({...pg, widgets: l}); };
   return <div className="page">
     <div className="day-nav">
-      <button className="ghost" onClick={() => setDay(addDays(day, -1))} aria-label="전날">‹</button>
-      <input type="date" value={day} onChange={e => e.target.value && setDay(e.target.value)} aria-label="보이는 날" />
-      <button className="ghost" onClick={() => setDay(addDays(day, 1))} aria-label="다음 날">›</button>
-      {day !== today && <button className="small" onClick={() => setDay(null)}>오늘</button>}
+      <label className="day-title">
+        <span className="day-date">{Number(day.slice(5, 7))}월 {Number(day.slice(8))}일</span>
+        <span className="day-dow">{'일월화수목금토'[new Date(`${day}T00:00:00Z`).getUTCDay()]}요일{day === today ? ' · 오늘' : ''}</span>
+        <input type="date" value={day} onChange={e => e.target.value && setDay(e.target.value)} aria-label="보이는 날 고르기" />
+      </label>
+      <span className="day-arrows">
+        <button className="ghost" onClick={() => setDay(addDays(day, -1))} aria-label="전날">‹</button>
+        {day !== today && <button className="small today-btn" onClick={() => setDay(null)}>오늘</button>}
+        <button className="ghost" onClick={() => setDay(addDays(day, 1))} aria-label="다음 날">›</button>
+      </span>
       {carried && ws.items.get(carried) && <span className="carried small">들고 온 항목 · {title(ws, ws.items.get(carried)!)}</span>}
     </div>
     <div className="widgets">

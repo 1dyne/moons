@@ -1,5 +1,6 @@
 import {logicalDay, ulid, v2, type AnyRecord} from '@workspace/life-contract';
 import {applyValues, buildWorkspace, instantiate, missingRequirements, inferDatabase, mergeProperty, onItemWrite, onMoment, parseCapture, preview, roleValue, suggestions, withItem, type Ctx, type Effect, type Item, type Plan, type Workspace, type Write} from '@workspace/lit-core';
+import {q} from '../moons/lib/server/db.ts';
 import {WorkspaceError} from '../moons/lib/server/v5/types.ts';
 import {deleteRecord, getSettings, listRecords, writeRecordOnly} from './store.ts';
 
@@ -78,9 +79,21 @@ export async function deleteV2(owner: string, id: string) {
 }
 
 /** A moment the open screen reports (the planner day opened, a clock time). createEach keeps it idempotent. */
-export async function runMoment(owner: string, moment: {kind: 'dayStart'} | {kind: 'time'; at: string}) {
-  const ctx = await ctxOf(owner), ws = await loadWorkspace(owner);
-  return runPlans(owner, ws, onMoment(ws, moment, ctx), ctx, 0);
+// A moment runs once per account and planner day, whoever reports it first: lit's clock on the server (push.ts) or an
+// open screen. The claim is one row; a run that fails gives it back so the next tick tries again.
+let momentsReady: Promise<unknown> | null = null;
+const claimMoment = async (owner: string, day: string, key: string) => {
+  momentsReady ??= q('create table if not exists lit_moments(owner_id text not null, day text not null, key text not null, at timestamptz not null default now(), primary key(owner_id, day, key))').catch(e => { momentsReady = null; throw e; });
+  await momentsReady;
+  return (await q('insert into lit_moments(owner_id,day,key) values($1,$2,$3) on conflict do nothing returning key', [owner, day, key])).length > 0;
+};
+export async function runMoment(owner: string, moment: {kind: 'dayStart'} | {kind: 'time'; at: string}, now = new Date()) {
+  const ctx = await ctxOf(owner, now), key = moment.kind === 'time' ? `time ${moment.at}` : 'dayStart';
+  if (!await claimMoment(owner, ctx.today, key)) return {effects: [] as Effect[], ran: [] as string[]};
+  try {
+    const ws = await loadWorkspace(owner);
+    return await runPlans(owner, ws, onMoment(ws, moment, ctx), ctx, 0);
+  } catch (e) { await q('delete from lit_moments where owner_id=$1 and day=$2 and key=$3', [owner, ctx.today, key]).catch(() => {}); throw e; }
 }
 export async function previewRule(owner: string, ruleId: string) {
   const ws = await loadWorkspace(owner);

@@ -149,7 +149,7 @@ function Table({part, day}: PartProps) {
     <table className="grid"><thead><tr><th>이름</th>{cols.map(c => <th key={c}>{nameOf(ws, c)}</th>)}</tr></thead>
       <tbody>{items.map(it => <tr key={it.id} className={looks(ws, part.view, it, ctxFor(ctx, day)).cls}>
         <td><button className="link" onClick={() => setOpened(it.id)}>{title(ws, it) || '(이름 없음)'}</button></td>
-        {cols.map(cid => { const p = ws.properties.get(cid); return <td key={cid}>{p && p.body.kind !== 'formula' && part.view.edit.includes(cid) ? <ValueInput p={p} item={it} value={it.body.values[cid] ?? null} onChange={v => setValues(it, {[cid]: v})} /> : fmt(ws, p, value(ws, it, cid))}</td>; })}
+        {cols.map(cid => { const p = ws.properties.get(cid); return <td key={cid} data-k={nameOf(ws, cid)}>{p && p.body.kind !== 'formula' && part.view.edit.includes(cid) ? <ValueInput compact p={p} item={it} value={it.body.values[cid] ?? null} onChange={v => setValues(it, {[cid]: v})} /> : fmt(ws, p, value(ws, it, cid))}</td>; })}
       </tr>)}</tbody></table>
     <button className="small" onClick={() => void save('item', newItemBody(ws, part.view.dbs, '', part.view.period === 'day' ? day : null))}>+ 줄</button>
     {opened && <ItemSheet id={opened} onClose={() => setOpened(null)} />}

@@ -1,4 +1,4 @@
-import {useEffect, useState, type ReactNode} from 'react';
+import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {useClerk} from '@clerk/react';
 import {authEnabled} from './runtime.ts';
 import {Moon} from './Moon.tsx';
@@ -8,8 +8,9 @@ import {PageView} from './Page.tsx';
 import {DataScreen} from './Data.tsx';
 import {FlowScreen, FormModal, SkinScreen, SuggestionsScreen, TemplatesScreen, TidyScreen} from './Screens.tsx';
 import {En, Toasts} from './ui.tsx';
+import {TodayHome, useRollover} from './Today.tsx';
 
-type View = 'page' | 'flow' | 'data' | 'tidy' | 'suggest' | 'templates' | 'skin';
+type View = 'home' | 'page' | 'flow' | 'data' | 'tidy' | 'suggest' | 'templates' | 'skin';
 const MENU: [View, string, string][] = [['flow', '흐름', 'Timeline'], ['data', '데이터', 'Data'], ['tidy', '정리', 'Tidy'], ['suggest', '제안', 'Suggestions'], ['templates', '템플릿', 'Templates'], ['skin', '꾸미기', 'Design']];
 const FONT: Record<string, string> = {pretendard: "'IBM Plex Sans KR', system-ui, sans-serif", plex: "'IBM Plex Sans KR', system-ui, sans-serif", serif: "'Gowun Batang', serif", hand: "'Gaegu', cursive"};
 
@@ -21,8 +22,13 @@ export default function App() {
 }
 
 function Shell() {
-  const {screen, page, setPage, saveScreen, editing, setEditing, ws} = useLit();
-  const [view, setView] = useState<View>('page'), [menu, setMenu] = useState(false);
+  const {screen, page, setPage, saveScreen, editing, setEditing, ws, today} = useLit();
+  // The app always opens on 홈, today's date, like a daily planner page that turns over by itself.
+  const [view, setView] = useState<View>('home'), [menu, setMenu] = useState(false);
+  useRollover();
+  // A new day while the app sat in the background: back to 홈, on the new date.
+  const firstDay = useRef(today);
+  useEffect(() => { if (firstDay.current !== today) { firstDay.current = today; setView('home'); } }, [today]);
   const s = screen.skin;
   useEffect(() => { if (view !== 'page') setEditing(false); }, [view, setEditing]);
   const go = (v: View) => { setView(v); setMenu(false); };
@@ -30,8 +36,8 @@ function Shell() {
   const pg = screen.pages.find(p => p.id === page);
   return <div className="app" style={{'--accent': s.accent, '--bg': s.background, '--surface': s.surface, '--ink': s.ink, '--radius': `${s.radius}px`, '--font': FONT[s.font] ?? FONT.pretendard} as React.CSSProperties}>
     <header className="top">
-      <button className="brand-btn" onClick={() => go('page')} aria-label="lit 홈"><Moon size={28} /><span className="brand">lit</span></button>
-      <nav className="tabs" aria-label="페이지">{screen.pages.map(p => <button key={p.id} className={view === 'page' && p.id === page ? 'on' : ''} onClick={() => { setPage(p.id); go('page'); }}>{p.name}</button>)}
+      <button className="brand-btn" onClick={() => go('home')} aria-label="lit 홈"><Moon size={28} /><span className="brand">lit</span></button>
+      <nav className="tabs" aria-label="페이지"><button className={view === 'home' ? 'on' : ''} onClick={() => go('home')}>홈</button>{screen.pages.filter(p => editing || p.widgets.length > 0).map(p => <button key={p.id} className={view === 'page' && p.id === page ? 'on' : ''} onClick={() => { setPage(p.id); go('page'); }}>{p.name}</button>)}
         {editing && <button className="ghost" onClick={() => { const id = newLocalId(); void saveScreen({...screen, pages: [...screen.pages, {id, name: `페이지 ${screen.pages.length + 1}`, widgets: []}]}); setPage(id); }}>+ 페이지</button>}</nav>
       {view === 'page' && <button className={`small ${editing ? 'primary' : ''}`} onClick={() => setEditing(!editing)}>{editing ? '편집 끝' : '편집'}</button>}
       <button className="menu-btn" onClick={() => setMenu(!menu)} aria-label="메뉴" aria-expanded={menu}><span /><span /><span /></button>
@@ -44,7 +50,7 @@ function Shell() {
       <button className="small" disabled={screen.pages[0]?.id === pg.id} onClick={() => { const l = [...screen.pages], i = l.indexOf(pg); [l[i - 1], l[i]] = [l[i]!, l[i - 1]!]; void saveScreen({...screen, pages: l}); }}>← 앞으로</button>
       <button className="small danger" disabled={screen.pages.length < 2} onClick={() => { if (confirm('이 페이지를 지울까요? 데이터는 그대로예요.')) { void saveScreen({...screen, pages: screen.pages.filter(p => p.id !== pg.id)}); setPage(screen.pages[0]!.id); } }}>페이지 지우기</button>
     </div>}
-    <main>{view === 'page' ? <PageView /> : <div className="screen"><h2>{MENU.find(m => m[0] === view)![1]} <En>{MENU.find(m => m[0] === view)![2]}</En></h2>
+    <main>{view === 'home' ? <TodayHome openPages={() => { const first = screen.pages.find(p => p.widgets.length); if (first) setPage(first.id); go('page'); }} /> : view === 'page' ? <PageView /> : <div className="screen"><h2>{MENU.find(m => m[0] === view)![1]} <En>{MENU.find(m => m[0] === view)![2]}</En></h2>
       {view === 'flow' ? <FlowScreen /> : view === 'data' ? <DataScreen /> : view === 'tidy' ? <TidyScreen /> : view === 'suggest' ? <SuggestionsScreen /> : view === 'templates' ? <TemplatesScreen /> : <SkinScreen />}</div>}</main>
     <FormModal />
     <Toasts />

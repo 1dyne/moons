@@ -1,6 +1,6 @@
 // Installable app shell. Pages and code are cached so the planner opens without a connection;
 // reads fall back to the last copy, and writes made offline wait in the page's queue (src/offline.ts).
-const CACHE = 'lit2-v1';
+const CACHE = 'lit2-v2';
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(c => c.addAll(['/', '/manifest.webmanifest', '/icon.svg'])).then(() => self.skipWaiting()));
 });
@@ -27,4 +27,18 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (url.pathname === '/api/life/v1/items' || url.pathname === '/api/life/v2/screen') event.respondWith(networkFirst(req));
+});
+
+// Reminders: the server sends {title, body, tag, url}; a tap opens (or focuses) lit on 홈.
+self.addEventListener('push', event => {
+  let d = {}; try { d = event.data ? event.data.json() : {}; } catch { d = {title: 'lit', body: event.data ? event.data.text() : ''}; }
+  event.waitUntil(self.registration.showNotification(d.title || 'lit', {body: d.body || '', tag: d.tag || 'lit', renotify: true, icon: '/icon.svg', badge: '/icon.svg', data: {url: d.url || '/'}}));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
+    for (const c of list) if (new URL(c.url).origin === self.location.origin && 'focus' in c) return c.focus();
+    return self.clients.openWindow(url);
+  }));
 });

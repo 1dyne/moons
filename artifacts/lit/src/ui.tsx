@@ -61,12 +61,14 @@ export function fmt(ws: Workspace, p: Prop | undefined, v: v2.CellValue): string
 export const optionColor = (p: Prop | undefined, v: v2.CellValue) => p?.body.options.find(o => o.id === v)?.color ?? '';
 
 /** An input for one property's value, by its kind. */
-export function ValueInput({p, value, onChange, item, autoFocus}: {p: Prop; value: v2.CellValue; onChange: (v: v2.CellValue) => void; item?: Item; autoFocus?: boolean}) {
+export function ValueInput({p, value, onChange, item, autoFocus, compact}: {p: Prop; value: v2.CellValue; onChange: (v: v2.CellValue) => void; item?: Item; autoFocus?: boolean; compact?: boolean}) {
   const {ws} = useLit(), k = p.body.kind;
   const [text, setText] = useState(typeof value === 'string' || typeof value === 'number' ? String(value) : '');
   useEffect(() => { setText(typeof value === 'string' || typeof value === 'number' ? String(value) : ''); }, [value]);
   if (k === 'formula') return <span className="computed">계산됨</span>;
   if (k === 'checkbox') return <input type="checkbox" checked={value === true} onChange={e => onChange(e.target.checked)} />;
+  // In a table cell (compact) a select is one dropdown showing the chosen value, not every option laid out.
+  if (k === 'select' && compact) return <select className={`compact-select c-${p.body.options.find(o => o.id === value)?.color ?? ''}`} value={typeof value === 'string' ? value : ''} onChange={e => onChange(e.target.value || null)}><option value="">–</option>{p.body.options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select>;
   if (k === 'select') return <div className="chips">{p.body.options.map(o => <button key={o.id} type="button" className={`chip c-${o.color} ${value === o.id ? 'on' : ''}`} onClick={() => onChange(value === o.id ? null : o.id)}>{o.name}</button>)}</div>;
   if (k === 'multi') { const cur = Array.isArray(value) ? value : []; return <div className="chips">{p.body.options.map(o => <button key={o.id} type="button" className={`chip c-${o.color} ${cur.includes(o.id) ? 'on' : ''}`} onClick={() => onChange(cur.includes(o.id) ? cur.filter(x => x !== o.id) : [...cur, o.id])}>{o.name}</button>)}</div>; }
   if (k === 'rating') return <div className="chips">{Array.from({length: p.body.max}, (_, i) => i + 1).map(n => <button key={n} type="button" className={`chip ${value === n ? 'on' : ''}`} onClick={() => onChange(value === n ? null : n)}>{n}</button>)}</div>;

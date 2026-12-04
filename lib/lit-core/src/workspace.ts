@@ -115,6 +115,15 @@ function formula(ws: Workspace, item: Item, f: v2.Formula, depth: number): V {
     case 'expr': return expr(f.expr, id => num(value(ws, item, id, depth)));
   }
 }
+/** The choices a property's values come from: its own options, or for a formula that reads another property through
+ * a relation (rollup · latest), that property's options. Lets a computed value be grouped like a select. */
+export function optionsOf(ws: Workspace, propId: string, depth = 0): v2.Option[] {
+  const p = ws.properties.get(propId);
+  if (!p || depth > 4) return [];
+  if (p.body.options.length) return p.body.options;
+  const f = p.body.formula;
+  return f && (f.op === 'rollup' || f.op === 'latest' || f.op === 'sameDay') && f.of ? optionsOf(ws, f.of, depth + 1) : [];
+}
 /** The items a relation joins: the ones this item lists, or (back) the ones that list this item. */
 export function related(ws: Workspace, item: Item, via: string, back: boolean): Item[] {
   if (!back) {
@@ -128,6 +137,11 @@ const linksTo = (v: V | undefined, id: string) => Array.isArray(v) ? v.includes(
 /** Many items → one number (or the last value). doneRatio is a percentage of finished among counted items. */
 export function aggregate(ws: Workspace, items: Item[], agg: v2.Aggregate, of: string | null, depth = 0, ctx?: Ctx): V {
   if (agg === 'count') return items.length;
+  if (agg === 'ago') {
+    if (!items.length) return null;
+    const last = items.map(x => itemDay(ws, x)).sort().at(-1)!, today = ctx?.today ?? last;
+    return Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${last}T00:00:00Z`)) / 86400000));
+  }
   if (agg === 'doneRatio') {
     const m = items.map(x => doneMeaning(ws, x)).filter(x => x === 'done' || x === 'open');
     return m.length ? Math.round(m.filter(x => x === 'done').length / m.length * 100) : null;
@@ -209,7 +223,23 @@ function compare(op: v2.Op, have: V, want: V, ctx?: Ctx): boolean {
   if (typeof a !== typeof b) return false;
   return op === 'lt' ? a < b : op === 'lte' ? a <= b : op === 'gt' ? a > b : a >= b;
 }
+/** @carried:<relation id>: the items the carried item holds in that relation; with nothing carried, what the items
+ * of the day shown hold there (so a page shows today's plan until an item is brought along). */
+export function carriedIds(ws: Workspace, token: V, ctx?: Ctx): Set<string> | null {
+  if (typeof token !== 'string' || !token.startsWith('@carried')) return null;
+  const via = token.slice('@carried:'.length), out = new Set<string>();
+  const take = (x: Item) => { const v = x.body.values[via]; for (const id of Array.isArray(v) ? v : typeof v === 'string' ? [v] : []) out.add(id); };
+  if (!via) { if (ctx?.carried) out.add(ctx.carried); return out; }
+  const c = ctx?.carried ? ws.items.get(ctx.carried) : undefined;
+  if (c) take(c);
+  else if (ctx) { const day = ctx.day ?? ctx.today; for (const x of ws.items.values()) if (!x.body.archived && x.body.values[via] !== undefined && itemDay(ws, x) === day) take(x); }
+  return out;
+}
 export function matches(ws: Workspace, item: Item, c: v2.Cond, ctx?: Ctx, depth = 0): boolean {
+  if (c.on === 'id') {
+    const ids = carriedIds(ws, c.value, ctx), has = ids ? ids.has(item.id) : item.id === c.value;
+    return c.op === 'isNot' ? !has : has;
+  }
   if (c.on === 'db') {
     const want = resolveToken(c.value, ctx), has = want === '@none' ? item.body.dbs.length === 0 : typeof want === 'string' && item.body.dbs.includes(want);
     return c.op === 'isNot' ? !has : has;

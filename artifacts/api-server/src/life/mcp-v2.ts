@@ -43,7 +43,7 @@ const guide = () => `lit · 사용자가 lit 문법으로 직접 짓는 자동�
    {op:"update", id:"#rule:아침 알림", patch:{바꿀 칸만}},
    {op:"delete", id:"#lens:안 쓰는 모아보기"}],
  pages: [ {id:"#page:홈"} 처럼 그대로 둘 페이지는 id만 · 고칠 페이지는 id + 바꿀 칸(name, widgets 전체) · 새 페이지는 id:"$새페이지" ],
- removePages: ["페이지 이름"], skin: {accent:"#..", background:"#..", surface:"#..", ink:"#..", font, radius}}
+ removePages: ["페이지 이름"], skin: {accent:"#..", background:"#..", surface:"#..", ink:"#..", font, radius, card}}
 - pages 는 보낸 순서대로 맨 앞에 놓이고, 보내지 않은 페이지는 뒤에 그대로 남는다(removePages 로만 지운다).
 - 이름으로 가리키기(id 대신, 어디서든): "#prop:속성이름" "#db:DB이름" "#lens:이름" "#signal:이름" "#rule:이름" "#page:페이지이름" "#opt:속성이름/선택지이름". 같은 변경에서 만드는 것은 "$이름표"로 가리킨다. values 같은 객체의 키에도 쓸 수 있고 expr 안에서는 "{#prop:이름}".
 - 새 select 속성의 선택지 id는 비워도 된다(lit이 붙인다).
@@ -58,15 +58,22 @@ const guide = () => `lit · 사용자가 lit 문법으로 직접 짓는 자동�
 - Database(DB) = 태그: "이 태그 항목이 보통 가지는 칸". body {name, icon, desc, properties:[속성], focus}. 항목은 DB 없이도, 여러 DB로도 있을 수 있다.
 - Item(항목): values는 속성 id → 값. select 값은 선택지 id. relation 값은 항목 id 배열.
 - Formula(계산 속성): diff(a−b, 시각이면 분) · rollup(via 연결, back=반대쪽, agg ${v2.AGGREGATES.join('|')}) · sameDay(같은 날 항목 모아 계산) · latest(지난번 값) · ifThen · expr("{속성} - {속성}").
-- Lens(모아보기): 저장한 필터(dbs + where + sort). Cond: {prop|role, on:"value"|"db"|"text", op ${v2.OPS.join('|')}, value}. 특수 값 @today @yesterday @thisWeek @weekday @day @done @open @skip @none @carried.
+- Lens(모아보기): 저장한 필터(dbs + where + sort). Cond: {prop|role, on:"value"|"db"|"text"|"id", op ${v2.OPS.join('|')}, value}. 특수 값 @today @yesterday @thisWeek @weekday @day @done @open @skip @none @carried.
+  on:"id"는 항목 자체를 본다: value "@carried"=들고 온 그 항목, "@carried:<relation 속성 id>"=들고 온 항목이 그 연결에 담은 항목들(들고 온 게 없으면 보이는 날의 항목들이 담은 것). 예: 일정 항목의 연결 칸에 담은 것들만 다른 페이지에 보여 주기.
+  agg ago = 마지막 항목 이후 며칠(0=오늘).
 - Signal(상황): measure(dbs/lens/where + of + agg + period ${v2.PERIODS.join('|')}) op(lt|lte|gt|gte|is|isNot) compare({n} 또는 {signal}).
 - Rule(규칙): on enter|change|signal|dayStart|time|open (signal이면 on.signal, time이면 on.at "HH:MM") → source/if → do set|create|createEach(하루 한 번 반복)|archive|notify|effect|openForm|goTo. mode auto|suggest. enabled.
   set/create 값: {set:값} {copy:속성} {now:true} {today:true} {link:true} {add:n}(그 항목의 지금 숫자 + n).
   effect 이름: confetti·celebrate(화면 전체 꽃가루) · sparkle·pop(항목에서 반짝) · glow·pulse·bounce·shake(항목 움직임).
   dayStart·time 규칙은 lit 서버 시계가 사용자 시간대에서 하루 한 번 돌린다(앱을 안 열어도). 그 notify는 알림을 켠 기기로 푸시된다.
+  알림을 누르면 lit이 열리고 그 규칙의 openForm·goTo가 바로 실행된다 → "알림 → 누르면 기록지" = 같은 규칙에 notify + openForm.
+  openForm {dbs, props, link, title, values:{속성: 값식}(저장할 때 함께 적음, now=저장한 순간), into:"new"|"open"}. into "open"은 그 DB에서 시작만 있고 끝이 빈 최근 항목(2일 안)을 채운다(없으면 새 항목). 칸이 점수/선택 하나뿐이면 누르는 순간 저장된다.
 - 하위 항목: 같은 DB를 가리키는 relation 칸(many:false)에 상위 항목 id. 상위 진행률은 rollup(via 그 칸, back:true, agg doneRatio). 상위와 하위는 따로 체크하고 따로 미룬다. 하위 찾기: query_items({source:{where:[{prop:"<상위 칸 id>", op:"contains", value:"<상위 id>"}]}}).
 - Screen: pages → widgets({title, w 1~4칸, style card|line|plain|filled, accent, folded, parts}) → parts(${v2.PART_KINDS.join('·')}).
-  part: {kind, label, view:{source{lens,dbs,where}, period(''=모든 날|day=보이는 날|${v2.PERIODS.join('|')}), show[속성], edit[속성], chips, group, nest, sort, styles[{when, look ${v2.LOOKS.join('|')}, color}], limit}, write:{dbs, prop, values}, props, agg, of, signal, show number|bar|ring|light|moon, target, green, red, steps, text}.
+  part: {kind, label, view:{source{lens,dbs,where}, period(''=모든 날|day=보이는 날|${v2.PERIODS.join('|')}), show[속성], edit[속성], chips, group, nest, sort, styles[{when, look ${v2.LOOKS.join('|')}, color}], limit}, write:{dbs, prop, values, into new|open}, props, agg, of, signal, show number|bar|ring|light|moon|heat, target, green, red, steps, text}.
+  breakdown: view.group = select/multi, 또는 연결 너머의 select를 읽는 formula(rollup/latest의 of) — 그 선택지별로 나눔. show "heat"=타일(진할수록 많음; agg ago면 최근일수록 진함).
+  tracker: view의 항목마다 한 줄, 최근 7일(period last30/month면 14일) 칸. of = 기록 항목이 그 줄을 가리키는 relation(예: createEach의 link). 그날 연결된 기록이 있으면 칠하고(달성 단계로 색), 연속 일수를 보인다.
+  skin: {accent, background, surface, ink, font pretendard|plex|serif|hand, radius 0~24, card line|shadow|flat}. 위젯마다 style·accent.
   지금 페이지 내용 전체는 get_page 로 읽는다.
 - Template: 예시로 조립해 둔 데이터. list_templates → install_template(사용자 OK 후).
 주소: ${litUrl()}`;

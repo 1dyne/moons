@@ -21,7 +21,8 @@ export const ROLE_KINDS: Record<Role, PropertyKind[]> = {title: ['title'], day: 
 export const MEANINGS = ['done', 'open', 'skip'] as const;
 export type Meaning = (typeof MEANINGS)[number];
 
-export const AGGREGATES = ['count', 'sum', 'avg', 'max', 'min', 'last', 'streak', 'days', 'doneRatio'] as const;
+// ago: days since the latest item (how long since it last happened).
+export const AGGREGATES = ['count', 'sum', 'avg', 'max', 'min', 'last', 'streak', 'days', 'doneRatio', 'ago'] as const;
 export type Aggregate = (typeof AGGREGATES)[number];
 
 export const CellValue = z.union([z.string().max(4000), z.number().finite(), z.boolean(), z.null(), z.array(z.string().max(60)).max(50)]);
@@ -31,12 +32,14 @@ export const OPS = ['is', 'isNot', 'lt', 'lte', 'gt', 'gte', 'contains', 'empty'
 export type Op = (typeof OPS)[number];
 /** A condition on one property, or on whatever property holds a role (then it matches across every database).
  * Values may be tokens: @today @yesterday @tomorrow @thisWeek @weekday @day (the day shown) · @done @open @skip ·
- * @none (no database) · @carried (the item brought along by a go-to). */
+ * @none (no database) · @carried (the item brought along by a go-to).
+ * on 'id' compares the item itself: value @carried:<property id> = the items the carried item holds in that relation
+ * (with nothing carried: what the items of the day shown hold there). */
 export const Cond = z.object({
   prop: recordId.optional(),
   role: z.enum(ROLES).optional(),
   // 'db': which databases the item has (value: a database id or @none).
-  on: z.enum(['value', 'db', 'text']).default('value'),
+  on: z.enum(['value', 'db', 'text', 'id']).default('value'),
   op: z.enum(OPS),
   value: CellValue.default(null),
 });
@@ -132,7 +135,10 @@ export const Action = z.discriminatedUnion('do', [
   z.object({do: z.literal('notify'), text: z.string().trim().min(1).max(200)}),
   z.object({do: z.literal('effect'), name: z.string().regex(/^[a-z]{1,20}$/)}),
   // Show a form; saving it adds one item to `dbs`, linked to the item that started the rule through `link`.
-  z.object({do: z.literal('openForm'), dbs: z.array(recordId).max(10), props: z.array(recordId).max(20), link: recordId.nullable().default(null), title: z.string().max(80).default('')}),
+  // values are written too when the form is saved (now = the moment of saving). into 'open': fill the item of `dbs`
+  // that was started and not ended yet (a start without an end), if there is one; otherwise a new item.
+  z.object({do: z.literal('openForm'), dbs: z.array(recordId).max(10), props: z.array(recordId).max(20), link: recordId.nullable().default(null), title: z.string().max(80).default(''),
+    values: z.record(recordId, ValueExpr).default({}), into: z.enum(['new', 'open']).default('new')}),
   z.object({do: z.literal('goTo'), page: z.string().max(40), carry: z.boolean().default(true)}),
 ]);
 export type Action = z.infer<typeof Action>;
@@ -151,7 +157,9 @@ export const RuleBody = z.object({
 export type RuleBody = z.infer<typeof RuleBody>;
 
 // ── Screen (one record per user, its revisions are the versions) ───────────────────────────────────
-export const PART_KINDS = ['capture', 'checklist', 'list', 'table', 'gallery', 'calendar', 'timegrid', 'metric', 'chart', 'breakdown', 'form', 'timestamp', 'timer', 'rating', 'counter', 'cards', 'heading'] as const;
+// tracker: one row per item of the view, one cell per day; a cell is filled by the items whose relation `of` points
+// at the row on that day (their done step colours it).
+export const PART_KINDS = ['capture', 'checklist', 'list', 'table', 'gallery', 'calendar', 'timegrid', 'metric', 'chart', 'breakdown', 'tracker', 'form', 'timestamp', 'timer', 'rating', 'counter', 'cards', 'heading'] as const;
 export type PartKind = (typeof PART_KINDS)[number];
 /** How a matching item looks (conditional style). */
 export const LOOKS = ['gray', 'faded', 'strike', 'hidden', 'color', 'bold', 'bottom'] as const;
@@ -175,12 +183,12 @@ export const Part = z.object({
   label: z.string().max(80).default(''),
   view: View.default({}),
   // Where an input part writes: databases, and which property gets the time (start/end) or the number.
-  write: z.object({dbs: z.array(recordId).max(10).default([]), prop: recordId.nullable().default(null), values: z.record(recordId, ValueExpr).default({})}).default({}),
+  write: z.object({dbs: z.array(recordId).max(10).default([]), prop: recordId.nullable().default(null), values: z.record(recordId, ValueExpr).default({}), into: z.enum(['new', 'open']).default('new')}).default({}),
   props: z.array(recordId).max(20).default([]),       // form fields
   agg: z.enum(AGGREGATES).default('count'),
   of: recordId.nullable().default(null),
   signal: recordId.nullable().default(null),          // metric: show a signal; cards: the property holding each item's signal
-  show: z.enum(['number', 'bar', 'ring', 'light', 'moon']).default('number'),
+  show: z.enum(['number', 'bar', 'ring', 'light', 'moon', 'heat']).default('number'),
   target: z.number().finite().nullable().default(null),
   green: z.number().finite().nullable().default(null), red: z.number().finite().nullable().default(null),
   steps: z.array(z.object({name: z.string().max(30), min: z.number().int().min(1).max(600)})).max(6).default([]),
@@ -205,7 +213,10 @@ export type Page = z.infer<typeof Page>;
 export const Skin = z.object({
   accent: z.string().max(20).default('#3a66b8'), background: z.string().max(20).default('#f4f3ef'), surface: z.string().max(20).default('#ffffff'),
   ink: z.string().max(20).default('#25272a'), font: z.string().max(40).default('pretendard'), radius: z.number().int().min(0).max(24).default(10),
+  // How cards sit on the background: a thin line, a soft shadow, or flat (no edge).
+  card: z.enum(['line', 'shadow', 'flat']).default('line'),
 });
+export type Skin = z.infer<typeof Skin>;
 export const ScreenBody = z.object({pages: z.array(Page).max(20).default([]), skin: Skin.default({}),
   // Which records each installed template made (template id → its ref → record id), so later templates can use them.
   installed: z.record(z.string(), z.record(z.string(), z.string())).default({})});

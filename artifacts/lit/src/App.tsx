@@ -44,7 +44,7 @@ function Shell() {
     check(); window.addEventListener('lit:changes', check); window.addEventListener('focus', check);
     return () => { window.removeEventListener('lit:changes', check); window.removeEventListener('focus', check); };
   }, [view, menu]);
-  return <div className="app" style={{'--accent': s.accent, '--bg': s.background, '--surface': s.surface, '--ink': s.ink, '--radius': `${s.radius}px`, '--font': FONT[s.font] ?? FONT.pretendard} as React.CSSProperties}>
+  return <div className={`app card-${s.card}`} style={{'--accent': s.accent, '--bg': s.background, '--surface': s.surface, '--ink': s.ink, '--radius': `${s.radius}px`, '--font': FONT[s.font] ?? FONT.pretendard} as React.CSSProperties}>
     <header className="top">
       <button className="brand-btn" onClick={() => { if (front) setPage(front.id); go('page'); }} aria-label="lit 첫 페이지"><Moon size={28} /><span className="brand">lit</span></button>
       <nav className="tabs" aria-label="페이지">{screen.pages.filter(p => editing || p.widgets.length > 0).map(p => <button key={p.id} className={view === 'page' && p.id === page ? 'on' : ''} onClick={() => { setPage(p.id); go('page'); }}>{p.name}</button>)}

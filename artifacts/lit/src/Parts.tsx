@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useState, type DragEvent} from 'react';
 import {addDays, v2} from '@workspace/life-contract';
-import {aggregate, doneMeaning, evalSignal, itemDay, matchesAll, nest, parseCapture, periodRange, query, title, value, type Ctx, type Item, type Workspace} from '@workspace/lit-core';
+import {aggregate, doneMeaning, evalSignal, itemDay, matchesAll, nest, optionsOf, parseCapture, periodRange, query, title, value, type Ctx, type Item, type Workspace} from '@workspace/lit-core';
 import {useLit} from './store.tsx';
 import {checkGlyph, newItemBody, nextDone, optionOf, propsForItem, roleProp} from './model.ts';
 import {ItemSheet} from './Item.tsx';
@@ -46,6 +46,7 @@ export function PartView(props: PartProps) {
     case 'metric': return <Metric {...props} />;
     case 'chart': return <Chart {...props} />;
     case 'breakdown': return <Breakdown {...props} />;
+    case 'tracker': return <Tracker {...props} />;
     case 'form': return <Form {...props} />;
     case 'timestamp': return <Stamp {...props} />;
     case 'timer': return <Timer {...props} />;
@@ -240,29 +241,83 @@ function Chart({part, day}: PartProps) {
   const max = Math.max(1, part.target ?? 0, ...vals);
   return <div className="chart">{days.map((d, i) => <div key={d} className="col" title={`${d} · ${vals[i]}`}><i style={{height: `${vals[i]! / max * 100}%`}} className={part.target !== null && vals[i]! >= part.target ? 'hit' : ''} /><span>{n === 7 ? '일월화수목금토'[new Date(`${d}T00:00:00Z`).getUTCDay()] : Number(d.slice(8)) % 5 === 0 ? Number(d.slice(8)) : ''}</span></div>)}</div>;
 }
+/** Breakdown (나눠 보기): one row per choice of the grouping property — a select, or a formula that reads one through a
+ * relation (a choice of the linked item). Each row aggregates its items. show 'heat' lays the rows out as tiles,
+ * darker for more (for 'ago', darker for more recent). */
 function Breakdown({part, day}: PartProps) {
   const {ws, ctx} = useLit(), g = part.view.group ? ws.properties.get(part.view.group) : undefined;
   const items = viewItems(ws, {...part.view, limit: 500}, ctx, day);
   if (!g) return <p className="muted small">나눌 속성(묶기)을 골라 주세요</p>;
-  const rows = g.body.options.map(o => { const l = items.filter(x => { const v = x.body.values[g.id]; return v === o.id || (Array.isArray(v) && v.includes(o.id)); }); const v = aggregate(ws, l, part.agg, part.of, 0); return [o.name, typeof v === 'number' ? v : 0, o.color] as const; }).filter(r => r[1] > 0);
-  const max = Math.max(1, ...rows.map(r => r[1]));
+  const opts = optionsOf(ws, g.id), c = ctxFor(ctx, day), ago = part.agg === 'ago';
+  const vals = new Map(items.map(x => [x.id, value(ws, x, g.id)]));
+  const rows = opts.map(o => {
+    const l = items.filter(x => { const v = vals.get(x.id); return v === o.id || (Array.isArray(v) && v.includes(o.id)); });
+    const v = l.length ? aggregate(ws, l, part.agg, part.of, 0, c) : null;
+    return {name: o.name, v: typeof v === 'number' ? v : null, color: o.color};
+  }).filter(r => r.v !== null && (ago || r.v > 0));
   const p = part.of ? ws.properties.get(part.of) : undefined;
-  return <div className="breakdown">{rows.map(([n, v, c]) => <div key={n} className="bd-row"><span>{n}</span><div className="bar"><i className={`c-${c}`} style={{width: `${v / max * 100}%`}} /></div><b>{p ? fmt(ws, p, v) : v}</b></div>)}{!rows.length && <p className="muted small">아직 없어요</p>}</div>;
+  const label = (v: number) => ago ? (v === 0 ? '오늘' : `${v}일 전`) : p ? fmt(ws, p, v) : String(v);
+  if (part.show === 'heat') {
+    const all = opts.map(o => rows.find(r => r.name === o.name) ?? {name: o.name, v: null, color: o.color});
+    const max = Math.max(1, ...rows.map(r => r.v!));
+    const level = (v: number | null) => v === null ? 0 : ago ? Math.max(0.12, 1 - v / Math.max(7, max)) : Math.max(0.12, v / max);
+    return <div className="heat">{all.map(r => <div key={r.name} className={`heat-tile ${r.v === null ? 'none' : level(r.v) > 0.55 ? 'deep' : ''}`} style={{'--lv': level(r.v)} as React.CSSProperties} title={r.v === null ? '없음' : label(r.v)}>
+      <span>{r.name}</span><b>{r.v === null ? '–' : label(r.v)}</b></div>)}{!opts.length && <p className="muted small">고를 수 있는 값이 있는 속성으로 묶어 주세요</p>}</div>;
+  }
+  const max = Math.max(1, ...rows.map(r => r.v!));
+  return <div className="breakdown">{rows.map(r => <div key={r.name} className="bd-row"><span>{r.name}</span><div className="bar"><i className={`c-${r.color}`} style={{width: `${ago ? Math.max(6, 100 - r.v! / Math.max(7, max) * 100) : r.v! / max * 100}%`}} /></div><b>{label(r.v!)}</b></div>)}{!rows.length && <p className="muted small">아직 없어요</p>}</div>;
 }
 
-const resolveWrite = (write: v2.Part['write'], ctx: Ctx, day: string) => Object.fromEntries(Object.entries(write.values).map(([k, e]) => [k, 'set' in e ? e.set : 'now' in e ? ctx.now.toISOString() : 'today' in e ? day : null])) as Record<string, v2.CellValue>;
+/** Tracker (트래커): one row per item of the view, one cell per day. A cell fills when an item whose
+ * relation `of` points at the row lands on that day; its done step colours it. Tapping today's cell moves its step. */
+function Tracker({part, day}: PartProps) {
+  const {ws, ctx, setValues} = useLit(), c = ctxFor(ctx, day);
+  const n = part.view.period === 'last30' || part.view.period === 'month' ? 14 : 7;
+  const rows = query(ws, {...part.view}, c).slice(0, part.view.limit);
+  const via = part.of && ws.properties.get(part.of)?.body.kind === 'relation' ? part.of : null;
+  if (!via) return <p className="muted small">기록이 이 줄을 가리키는 연결 속성(of)을 골라 주세요</p>;
+  const days = Array.from({length: n}, (_, i) => addDays(day, i - n + 1));
+  const logs = new Map<string, Item[]>();
+  for (const x of ws.items.values()) {
+    if (x.body.archived) continue;
+    const v = x.body.values[via];
+    for (const id of Array.isArray(v) ? v : typeof v === 'string' ? [v] : []) logs.set(id, [...(logs.get(id) ?? []), x]);
+  }
+  const state = (l: Item[]) => {
+    if (!l.length) return '';
+    const m = l.map(x => doneMeaning(ws, x));
+    return m.includes('done') ? 'done' : m.every(x => x === 'skip') ? 'skip' : m.includes('open') ? 'open' : 'done';
+  };
+  return <div className="tracker" style={{'--n': n} as React.CSSProperties}>
+    <div className="tr-row tr-head"><span /> {days.map(d => <i key={d} className={d === day ? 'today' : ''}>{n === 7 ? '일월화수목금토'[new Date(`${d}T00:00:00Z`).getUTCDay()] : Number(d.slice(8))}</i>)}<b>연속</b></div>
+    {rows.map(r => {
+      const mine = logs.get(r.id) ?? [], done = mine.filter(x => doneMeaning(ws, x) === 'done' || doneMeaning(ws, x) === null);
+      const streak = aggregate(ws, done, 'streak', null, 0, c);
+      return <div key={r.id} className="tr-row">
+        <span className="tr-name">{title(ws, r)}</span>
+        {days.map(d => { const l = mine.filter(x => itemDay(ws, x) === d), st = state(l), tap = d === day && l.length === 1 ? nextDone(ws, l[0]!) : null;
+          return <button key={d} className={`tr-cell ${st}`} disabled={!tap} aria-label={`${title(ws, r)} ${d}`} onClick={() => tap && void setValues(l[0]!, tap)} />; })}
+        <b className="tr-streak">{typeof streak === 'number' && streak > 0 ? streak : ''}</b>
+      </div>;
+    })}
+    {!rows.length && <p className="muted small">보여줄 줄이 없어요</p>}
+  </div>;
+}
+
 function Form({part, day}: PartProps) {
-  const {ws, ctx, save, toast} = useLit(), [vals, setVals] = useState<Record<string, v2.CellValue>>({}), [text, setText] = useState('');
+  const {ws, submitForm, toast} = useLit(), [vals, setVals] = useState<Record<string, v2.CellValue>>({}), [text, setText] = useState('');
   const props = part.props.map(id => ws.properties.get(id)).filter(p => !!p);
   const needsText = !props.length;
-  return <form className="form" onSubmit={async e => {
-    e.preventDefault();
-    const body = newItemBody(ws, part.write.dbs, text, day, {...resolveWrite(part.write, ctx, day), ...Object.fromEntries(Object.entries(vals).filter(([, v]) => v !== null && v !== ''))});
-    if (await save('item', body)) { setVals({}); setText(''); toast('저장했어요'); }
-  }}>
+  // One pick-one field (a rating, a select): picking saves.
+  const oneTap = !needsText && props.length === 1 && (props[0]!.body.kind === 'rating' || props[0]!.body.kind === 'select');
+  const send = async (v: Record<string, v2.CellValue>) => {
+    if (await submitForm({dbs: part.write.dbs, values: {}, write: part.write.values, into: part.write.into, title: '', item: null}, v, day, text)) { setVals({}); setText(''); toast('저장했어요'); }
+  };
+  return <form className={`form ${oneTap ? 'one-tap' : ''}`} onSubmit={e => { e.preventDefault(); void send(vals); }}>
     {needsText && <input value={text} onChange={e => setText(e.target.value)} placeholder={part.label || '내용'} />}
-    {props.map(p => <label key={p!.id}><span className="k">{p!.body.name}</span><ValueInput p={p!} value={vals[p!.id] ?? null} onChange={v => setVals(x => ({...x, [p!.id]: v}))} /></label>)}
-    <button className="primary" type="submit">저장</button>
+    {props.map(p => <label key={p!.id}><span className="k">{p!.body.name}</span><ValueInput p={p!} value={vals[p!.id] ?? null}
+      onChange={v => { const next = {...vals, [p!.id]: v}; setVals(next); if (oneTap && v !== null) void send(next); }} /></label>)}
+    {!oneTap && <button className="primary" type="submit">저장</button>}
   </form>;
 }
 function useTick(on: boolean) { const [, set] = useState(0); useEffect(() => { if (!on) return; const t = setInterval(() => set(x => x + 1), 1000); return () => clearInterval(t); }, [on]); }
@@ -302,18 +357,18 @@ function Timer({part, day}: PartProps) {
   </div>;
 }
 function Rating({part, day}: PartProps) {
-  const {ws, ctx, save} = useLit(), prop = part.write.prop ? ws.properties.get(part.write.prop) : undefined;
+  const {ws, ctx, submitForm} = useLit(), prop = part.write.prop ? ws.properties.get(part.write.prop) : undefined;
   const todays = viewItems(ws, {...v2.View.parse({}), dbs: part.write.dbs, period: 'day'}, ctx, day);
   const last = prop ? aggregate(ws, todays, 'last', prop.id, 0) : null;
   if (!prop) return <p className="muted small">점수를 적을 속성을 골라 주세요</p>;
   const s = roleProp(ws, 'start', part.write.dbs);
-  return <div className="rating">{part.label && <span className="k">{part.label}</span>}<div className="chips">{Array.from({length: part.max}, (_, i) => i + 1).map(n => <button key={n} className={`chip ${last === n ? 'on' : ''}`} onClick={() => void save('item', newItemBody(ws, part.write.dbs, '', day, {[prop.id]: n, ...(s ? {[s.id]: new Date().toISOString()} : {}), ...resolveWrite(part.write, ctx, day)}))}>{n}</button>)}</div></div>;
+  return <div className="rating">{part.label && <span className="k">{part.label}</span>}<div className="chips">{Array.from({length: part.max}, (_, i) => i + 1).map(n => <button key={n} className={`chip ${last === n ? 'on' : ''}`} onClick={() => void submitForm({dbs: part.write.dbs, values: {}, write: part.write.values, into: part.write.into, title: '', item: null}, {[prop.id]: n, ...(s && part.write.into === 'new' ? {[s.id]: new Date().toISOString()} : {})}, day)}>{n}</button>)}</div></div>;
 }
 function Counter({part, day}: PartProps) {
-  const {ws, ctx, save, remove} = useLit();
+  const {ws, ctx, submitForm, remove} = useLit();
   const todays = viewItems(ws, {...v2.View.parse({}), dbs: part.write.dbs, period: 'day'}, ctx, day);
   return <div className="counter"><b className="metric-n">{todays.length}{part.target ? <small> / {part.target}</small> : null}</b><span className="muted small">{part.label}</span>
-    <button className="big-btn" onClick={() => void save('item', newItemBody(ws, part.write.dbs, part.label, day, resolveWrite(part.write, ctx, day)))}>+1</button>
+    <button className="big-btn" onClick={() => void submitForm({dbs: part.write.dbs, values: {}, write: part.write.values, into: 'new', title: part.label, item: null}, {}, day)}>+1</button>
     {todays.length > 0 && <button className="ghost small" onClick={() => void remove(todays.at(-1)!.id)}>−1</button>}</div>;
 }
 

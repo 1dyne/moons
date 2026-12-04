@@ -1,6 +1,7 @@
 import {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {logicalDay, ulid, v2, type AnyRecord} from '@workspace/life-contract';
-import {buildWorkspace, onOpen, type Ctx, type Effect, type Item, type Workspace} from '@workspace/lit-core';
+import {buildWorkspace, formValues, onOpen, openItemIn, planRule, type Ctx, type Effect, type Item, type Workspace} from '@workspace/lit-core';
+import {newItemBody} from './model.ts';
 
 // The whole workspace lives in the page: every record is loaded once, the shared engine (lit-core) computes
 // views, formulas and signals here exactly as the server does. Writes show at once and go to the server, which runs
@@ -40,10 +41,13 @@ export const api = {
 
 export type Toast = {id: number; text: string; tone?: 'error'};
 export type FormAsk = Extract<Effect, {kind: 'openForm'}>;
+/** What a form writes: into a new item, or into the started-and-not-ended item of its databases ('open'). */
+export type FormSpec = Pick<FormAsk, 'dbs' | 'values' | 'write' | 'into' | 'title' | 'item'>;
 type Lit = {
   ws: Workspace; ctx: Ctx; today: string; screen: v2.ScreenBody; settings: {tz: string; dayBoundary: string};
   save: (kind: v2.V2Kind, body: unknown, id?: string) => Promise<AnyRecord | null>;
   setValues: (item: Item, values: Record<string, v2.CellValue>) => Promise<void>;
+  submitForm: (f: FormSpec, typed: Record<string, v2.CellValue>, day: string, text?: string) => Promise<boolean>;
   remove: (id: string) => Promise<void>;
   saveScreen: (next: v2.ScreenBody) => Promise<void>;
   reload: () => Promise<void>; pull: () => Promise<void>;
@@ -115,6 +119,24 @@ export function LitProvider({children, fallback}: {children: ReactNode; fallback
   const ws = useMemo(() => buildWorkspace([...(records?.values() ?? [])]), [records]);
   const today = logicalDay(now, settings);
   const ctx = useMemo<Ctx>(() => ({today, now, carried}), [today, now, carried]);
+  // A tapped notification opens lit with ?rule=<id>: show what that rule asks of the screen (a form, a page).
+  const tapped = useRef<string | null>((() => { try { return new URLSearchParams(location.search).get('rule'); } catch { return null; } })());
+  const runTapped = useCallback((id: string) => {
+    if (!ws.rules.has(id)) return;
+    runEffects(planRule(ws, id, null, ctx).effects.filter(e => e.kind === 'openForm' || e.kind === 'goTo'));
+  }, [ws, ctx, runEffects]);
+  useEffect(() => {
+    if (!records || !tapped.current) return;
+    const id = tapped.current; tapped.current = null;
+    try { history.replaceState(null, '', location.pathname); } catch { /* */ }
+    runTapped(id);
+  }, [!!records]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const sw = navigator.serviceWorker; if (!sw) return;
+    const on = (e: MessageEvent) => { const id = (e.data as {rule?: unknown} | null)?.rule; if (typeof id === 'string') runTapped(id); };
+    sw.addEventListener('message', on);
+    return () => sw.removeEventListener('message', on);
+  }, [runTapped]);
   // A new planner day: day-start rules (once per device per day; the server keeps them idempotent anyway).
   useEffect(() => {
     if (!records) return;
@@ -156,6 +178,18 @@ export function LitProvider({children, fallback}: {children: ReactNode; fallback
     for (const [k, v] of Object.entries(values)) { if (v === null || v === '' || (Array.isArray(v) && !v.length)) delete next[k]; else next[k] = v; }
     await save('item', {...item.body, values: next}, item.id);
   }, [save]);
+  const submitForm = useCallback(async (f: FormSpec, typed: Record<string, v2.CellValue>, day: string, text = '') => {
+    const c: Ctx = {...ctx, now: new Date(), day};
+    const filled = Object.fromEntries(Object.entries(typed).filter(([, v]) => v !== null && v !== '' && !(Array.isArray(v) && !v.length)));
+    const vals = {...f.values, ...formValues(ws, f.write, f.item ? ws.items.get(f.item) ?? null : null, c), ...filled};
+    const open = f.into === 'open' ? openItemIn(ws, f.dbs, c) : null;
+    if (open) {
+      const next = {...open.body.values};
+      for (const [k, v] of Object.entries(vals)) { if (v === null) delete next[k]; else next[k] = v; }
+      return !!await save('item', {...open.body, values: next}, open.id);
+    }
+    return !!await save('item', newItemBody(ws, f.dbs, text || f.title, day, Object.fromEntries(Object.entries(vals).filter(([, v]) => v !== null))));
+  }, [ctx, ws, save]);
   const remove = useCallback(async (id: string) => {
     const prior = records?.get(id);
     if (prior) setRecords(cur => new Map(cur ?? []).set(id, {...prior, deletedAt: new Date().toISOString()} as AnyRecord));
@@ -174,6 +208,6 @@ export function LitProvider({children, fallback}: {children: ReactNode; fallback
 
   if (!records) return <>{fallback(error, () => void reload())}</>;
   const pageId = screen.pages.some(p => p.id === page) ? page : screen.pages[0]?.id ?? '';
-  return <LitCtx.Provider value={{ws, ctx, today, screen, settings, save, setValues, remove, saveScreen, reload, pull, toasts, toast, flash, form, closeForm: () => setForm(null), page: pageId, setPage, carried, open, runEffects, editing, setEditing}}>{children}</LitCtx.Provider>;
+  return <LitCtx.Provider value={{ws, ctx, today, screen, settings, save, setValues, submitForm, remove, saveScreen, reload, pull, toasts, toast, flash, form, closeForm: () => setForm(null), page: pageId, setPage, carried, open, runEffects, editing, setEditing}}>{children}</LitCtx.Provider>;
 }
 export const newLocalId = () => Math.random().toString(36).slice(2, 10);

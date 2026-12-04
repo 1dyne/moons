@@ -13,7 +13,7 @@ export const KIND_NAMES: Record<v2.PropertyKind, [string, string]> = {
 };
 export const ROLE_NAMES: Record<v2.Role, [string, string]> = {title: ['Title', '이름'], day: ['Date', '날짜'], start: ['Start', '시작'], end: ['End', '끝'], done: ['Done', '달성'], fixed: ['Fixed', '고정 일정']};
 export const MEANING_NAMES: Record<v2.Meaning, string> = {done: '끝냄', open: '안 끝냄', skip: '세지 않음'};
-export const AGG_NAMES: Record<v2.Aggregate, [string, string]> = {count: ['Count', '개수'], sum: ['Sum', '합계'], avg: ['Average', '평균'], max: ['Max', '최대'], min: ['Min', '최소'], last: ['Latest', '마지막 값'], streak: ['Streak', '연속 일수'], days: ['Days logged', '기록한 날 수'], doneRatio: ['Done ratio', '끝낸 비율']};
+export const AGG_NAMES: Record<v2.Aggregate, [string, string]> = {count: ['Count', '개수'], sum: ['Sum', '합계'], avg: ['Average', '평균'], max: ['Max', '최대'], min: ['Min', '최소'], last: ['Latest', '마지막 값'], streak: ['Streak', '연속 일수'], days: ['Days logged', '기록한 날 수'], doneRatio: ['Done ratio', '끝낸 비율'], ago: ['Days since', '며칠 전']};
 export const PERIOD_NAMES: Record<string, string> = {'': '모든 날', day: '보이는 날', today: '오늘', yesterday: '어제', week: '이번 주', last7: '최근 7일', month: '이번 달', last30: '최근 30일', all: '전체'};
 export const OP_NAMES: Record<v2.Op, string> = {is: '=', isNot: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥', contains: '포함', empty: '비어 있음', filled: '값 있음'};
 export const COLORS = ['', 'gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
@@ -106,18 +106,21 @@ export function CondEditor({conds, onChange}: {conds: v2.Cond[]; onChange: (c: v
   const set = (i: number, c: Partial<v2.Cond>) => onChange(conds.map((x, j) => j === i ? {...x, ...c} : x));
   return <div className="conds">
     {conds.map((c, i) => {
-      const target = c.on === 'db' ? 'db' : c.on === 'text' ? 'text' : c.role ? `role:${c.role}` : c.prop ?? '';
+      const target = c.on === 'db' ? 'db' : c.on === 'text' ? 'text' : c.on === 'id' ? 'id' : c.role ? `role:${c.role}` : c.prop ?? '';
       const p = c.prop ? ws.properties.get(c.prop) : undefined;
       const isDay = c.role === 'day' || p?.body.kind === 'date' || p?.body.kind === 'datetime', isDone = c.role === 'done' || !!p?.body.role && p.body.role === 'done';
       return <div key={i} className="cond">
-        <select value={target} onChange={e => { const v = e.target.value; set(i, v === 'db' ? {on: 'db', prop: undefined, role: undefined, op: 'is', value: '@none'} : v === 'text' ? {on: 'text', prop: undefined, role: undefined, op: 'contains', value: ''} : v.startsWith('role:') ? {on: 'value', role: v.slice(5) as v2.Role, prop: undefined} : {on: 'value', prop: v, role: undefined}); }}>
+        <select value={target} onChange={e => { const v = e.target.value; set(i, v === 'db' ? {on: 'db', prop: undefined, role: undefined, op: 'is', value: '@none'} : v === 'id' ? {on: 'id', prop: undefined, role: undefined, op: 'is', value: '@carried'} : v === 'text' ? {on: 'text', prop: undefined, role: undefined, op: 'contains', value: ''} : v.startsWith('role:') ? {on: 'value', role: v.slice(5) as v2.Role, prop: undefined} : {on: 'value', prop: v, role: undefined}); }}>
           <option value="">고르기</option>
           <optgroup label="역할 (모든 DB)">{v2.ROLES.map(r => <option key={r} value={`role:${r}`}>{ROLE_NAMES[r][1]}</option>)}</optgroup>
           <optgroup label="속성">{propsOf(ws).map(x => <option key={x.id} value={x.id}>{x.body.name}</option>)}</optgroup>
-          <option value="db">DB(태그)</option><option value="text">글자</option>
+          <option value="db">DB(태그)</option><option value="text">글자</option><option value="id">항목 자체</option>
         </select>
         <select value={c.op} onChange={e => set(i, {op: e.target.value as v2.Op})}>{v2.OPS.map(o => <option key={o} value={o}>{OP_NAMES[o]}</option>)}</select>
-        {c.op !== 'empty' && c.op !== 'filled' && (c.on === 'db'
+        {c.on === 'id' ? <select value={String(c.value ?? '@carried')} onChange={e => set(i, {value: e.target.value})}>
+          <option value="@carried">들고 온 항목</option>
+          {propsOf(ws).filter(x => x.body.kind === 'relation').map(x => <option key={x.id} value={`@carried:${x.id}`}>들고 온 항목의 “{x.body.name}” (없으면 보이는 날 항목들의)</option>)}</select>
+        : c.op !== 'empty' && c.op !== 'filled' && (c.on === 'db'
           ? <select value={String(c.value ?? '')} onChange={e => set(i, {value: e.target.value})}><option value="@none">태그 없음</option>{dbList(ws).map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
           : p && (p.body.kind === 'select' || p.body.kind === 'multi') && !isDone ? <select value={String(c.value ?? '')} onChange={e => set(i, {value: e.target.value})}><option value="">고르기</option>{p.body.options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
           : isDone ? <select value={String(c.value ?? '')} onChange={e => set(i, {value: e.target.value})}>{TOKENS_DONE.map(([v, n]) => <option key={v} value={v}>{n}</option>)}{p?.body.options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select>

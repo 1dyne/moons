@@ -29,7 +29,8 @@ self.addEventListener('fetch', event => {
   if (url.pathname === '/api/life/v1/items' || url.pathname === '/api/life/v2/screen') event.respondWith(networkFirst(req));
 });
 
-// Reminders: the server sends {title, body, tag, url}; a tap opens (or focuses) lit on 홈.
+// Reminders: the server sends {title, body, tag, url}; a tap opens (or focuses) lit. url /?rule=<id>: lit then shows
+// what that rule asks of the screen (a form to fill, a page).
 self.addEventListener('push', event => {
   let d = {}; try { d = event.data ? event.data.json() : {}; } catch { d = {title: 'lit', body: event.data ? event.data.text() : ''}; }
   event.waitUntil(self.registration.showNotification(d.title || 'lit', {body: d.body || '', tag: d.tag || 'lit', renotify: true, icon: '/icon-192.png', badge: '/badge-96.png', data: {url: d.url || '/'}}));
@@ -38,7 +39,8 @@ self.addEventListener('notificationclick', event => {
   event.notification.close();
   const url = (event.notification.data && event.notification.data.url) || '/';
   event.waitUntil(self.clients.matchAll({type: 'window', includeUncontrolled: true}).then(list => {
-    for (const c of list) if (new URL(c.url).origin === self.location.origin && 'focus' in c) return c.focus();
+    const rule = new URL(url, self.location.origin).searchParams.get('rule');
+    for (const c of list) if (new URL(c.url).origin === self.location.origin && 'focus' in c) { if (rule) c.postMessage({rule}); return c.focus(); }
     return self.clients.openWindow(url);
   }));
 });

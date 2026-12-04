@@ -59,7 +59,7 @@ async function send(endpoint: string, sub: Sub, payload: object) {
   }
 }
 /** Send to every device of an account. */
-export async function pushTo(owner: string, payload: {title: string; body: string; tag?: string}) {
+export async function pushTo(owner: string, payload: {title: string; body: string; tag?: string; url?: string}) {
   await init();
   const subs = await q<{endpoint: string; sub: Sub}>('select endpoint,sub from lit_push where owner_id=$1', [owner]);
   let n = 0; for (const s of subs) if (await send(s.endpoint, s.sub, {url: '/', ...payload})) n++;
@@ -87,15 +87,17 @@ export async function tick(now = new Date()) {
     try {
       const s = await getSettings(owner);
       if (!s.configured) continue;
-      const hm = localHM(now, s.tz), texts: string[] = [];
+      // One notification per rule: tapping it opens lit with that rule's screen actions (its form, its page).
+      const hm = localHM(now, s.tz), byRule = new Map<string, string[]>();
       const moments: ({kind: 'dayStart'} | {kind: 'time'; at: string})[] = [];
       if (rules.some(r => r.on.kind === 'dayStart')) moments.push({kind: 'dayStart'});
       for (const at of new Set(rules.filter(r => r.on.kind === 'time').map(r => r.on.at))) if (due(hm, at)) moments.push({kind: 'time', at});
       for (const m of moments) {
         const out = await runMoment(owner, m, now); // claimed: runs at most once per day, here or on a screen
-        for (const e of out.effects) if (e.kind === 'notify' && e.text.trim()) texts.push(e.text.trim());
+        for (const e of out.effects) if (e.kind === 'notify' && e.text.trim()) byRule.set(e.rule, [...(byRule.get(e.rule) ?? []), e.text.trim()]);
       }
-      if (texts.length) await pushTo(owner, {title: 'lit', body: [...new Set(texts)].slice(0, 4).join('\n'), tag: `lit-${logicalDay(now, s)}-${hm}`});
+      for (const [rule, texts] of [...byRule].slice(0, 4))
+        await pushTo(owner, {title: 'lit', body: [...new Set(texts)].slice(0, 4).join('\n'), tag: `lit-${logicalDay(now, s)}-${hm}-${rule.slice(-6)}`, url: `/?rule=${rule}`});
     } catch { /* one account's trouble never stops the others */ }
   }
 }

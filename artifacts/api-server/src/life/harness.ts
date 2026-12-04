@@ -87,6 +87,8 @@ function resolveChange(records: AnyRecord[], screen: v2.ScreenBody, input: Chang
   const swap = (v: unknown): unknown => {
     if (typeof v === 'string') {
       if (v.startsWith('#') || v.startsWith('$')) { const whole = lookup(v); if (whole) return whole; }
+      // A token that names a property: @carried:<relation> takes a name ref too.
+      if (v.startsWith('@carried:')) { const ref = v.slice('@carried:'.length); if (ref.startsWith('#') || ref.startsWith('$')) return `@carried:${lookup(ref) ?? ref}`; }
       return v.replace(/\{(#(?:prop|db|lens|signal|rule):[^}]+|\$[a-zA-Z0-9_]+)\}/g, (m, ref: string) => `{${lookup(ref) ?? m.slice(1, -1)}}`);
     }
     if (Array.isArray(v)) return v.map(swap);
@@ -137,7 +139,7 @@ function idsIn(v: unknown, out = new Set<string>()) {
   return out;
 }
 function leftovers(v: unknown, out: string[] = []) {
-  if (typeof v === 'string') { if (NAME_REF.test(v)) out.push(v); }
+  if (typeof v === 'string') { if (NAME_REF.test(v) || /^@carried:[#$]/.test(v)) out.push(v); }
   else if (Array.isArray(v)) v.forEach(x => leftovers(x, out));
   else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (NAME_REF.test(k)) out.push(k); leftovers(x, out); }
   return out;
@@ -160,7 +162,9 @@ function check(records: AnyRecord[], screen: v2.ScreenBody, res: Resolved, error
     next.set(op.id, {...(prior ?? {id: op.id, kind: op.kind, revision: 0, createdAt: at, logicalDay: null, tz: 'UTC', source: {type: 'planner', confirmed: true}}), updatedAt: at, deletedAt: null, body: parsed.data} as AnyRecord);
     if (op.op === 'create') diff.push(`만들기: ${who}`);
     else {
-      const keys = Object.keys(parsed.data).filter(k => JSON.stringify((prior!.body as Record<string, unknown>)[k]) !== JSON.stringify((parsed.data as Record<string, unknown>)[k]));
+      // Compare with the prior body read the same way (defaults filled), key order ignored: only real changes show.
+      const was = v2.V2_BODIES[op.kind].safeParse(prior!.body), before = (was.success ? was.data : prior!.body) as Record<string, unknown>;
+      const keys = Object.keys(parsed.data).filter(k => stable(before[k]) !== stable((parsed.data as Record<string, unknown>)[k]));
       if (keys.length) diff.push(`고치기: ${who} — ${keys.join(', ')}`); else warnings.push(`${who}: 바뀐 게 없어요`);
     }
   }
@@ -310,4 +314,11 @@ export async function listChanges(owner: string, limit = 30) {
   const rows = await q<Row>('select * from lit_changes where owner_id=$1 order by created_at desc limit $2', [owner, Math.min(100, Math.max(1, limit))]);
   return rows.map(rowOf).map(r => ({id: r.id, status: r.status, agent: r.agent, summary: r.summary, diff: r.report.diff, errors: r.report.errors, warnings: r.report.warnings,
     simulation: r.report.simulation, createdAt: r.created_at, appliedAt: r.applied_at, undoneAt: r.undone_at}));
+}
+
+/** JSON with object keys sorted, so two equal values always print the same. */
+function stable(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
 }

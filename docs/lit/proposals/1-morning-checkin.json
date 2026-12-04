@@ -1,0 +1,39 @@
+{
+  "summary": "아침 알림을 누르면 컨디션 1~10 한 번 누르기 + 수면 기록, 낮 에너지 알림",
+  "records": [
+    {"op": "create", "kind": "property", "ref": "$cond", "body": {"name": "컨디션", "kind": "rating", "max": 10, "desc": "1 최악 ~ 10 최상"}},
+    {"op": "create", "kind": "property", "ref": "$slept", "body": {"name": "수면 시간", "kind": "formula", "unit": "분", "formula": {"op": "diff", "a": "#prop:끝", "b": "#prop:시작"}}},
+    {"op": "create", "kind": "database", "ref": "$sleep", "body": {"name": "수면", "icon": "🌙", "desc": "잠들기 버튼이 시작, 아침 컨디션 체크가 끝을 적어요", "properties": ["#prop:시작", "#prop:끝", "$cond", "$slept"]}},
+    {"op": "update", "id": "#rule:아침 알림", "patch": {"do": [
+      {"do": "notify", "text": "좋은 아침이에요. 눌러서 오늘 컨디션을 남겨요"},
+      {"do": "openForm", "dbs": ["$sleep"], "props": ["$cond"], "into": "open", "values": {"#prop:끝": {"now": true}}, "title": "잘 잤어요? 오늘 컨디션은"}
+    ]}},
+    {"op": "create", "kind": "rule", "body": {"name": "에너지 체크 11시", "on": {"kind": "time", "at": "11:00"}, "do": [
+      {"do": "notify", "text": "지금 에너지는? 눌러서 1~10"},
+      {"do": "openForm", "dbs": ["#db:에너지 기록"], "props": ["#prop:에너지"], "values": {"#prop:시작": {"now": true}}, "title": "지금 에너지"}]}},
+    {"op": "create", "kind": "rule", "body": {"name": "에너지 체크 15시", "on": {"kind": "time", "at": "15:00"}, "do": [
+      {"do": "notify", "text": "지금 에너지는? 눌러서 1~10"},
+      {"do": "openForm", "dbs": ["#db:에너지 기록"], "props": ["#prop:에너지"], "values": {"#prop:시작": {"now": true}}, "title": "지금 에너지"}]}},
+    {"op": "create", "kind": "rule", "body": {"name": "에너지 체크 19시", "on": {"kind": "time", "at": "19:00"}, "do": [
+      {"do": "notify", "text": "지금 에너지는? 눌러서 1~10"},
+      {"do": "openForm", "dbs": ["#db:에너지 기록"], "props": ["#prop:에너지"], "values": {"#prop:시작": {"now": true}}, "title": "지금 에너지"}]}}
+  ],
+  "pages": [
+    {"id": "#page:홈"}, {"id": "#page:오늘"}, {"id": "#page:목표"},
+    {"id": "#page:컨디션", "widgets": [
+      {"title": "수면", "w": 2, "style": "filled", "parts": [
+        {"kind": "timestamp", "label": "잠들기", "write": {"dbs": ["$sleep"]}},
+        {"kind": "metric", "label": "최근 7일 평균 수면(분)", "agg": "avg", "of": "$slept", "view": {"dbs": ["$sleep"], "period": "last7"}}]},
+      {"title": "오늘 컨디션", "w": 2, "parts": [
+        {"kind": "rating", "max": 10, "write": {"dbs": ["$sleep"], "prop": "$cond", "into": "open", "values": {"#prop:끝": {"now": true}}}}]},
+      {"title": "지금 에너지", "w": 2, "parts": [
+        {"kind": "rating", "max": 10, "write": {"dbs": ["#db:에너지 기록"], "prop": "#prop:에너지"}},
+        {"kind": "metric", "label": "마지막 에너지", "agg": "last", "of": "#prop:에너지", "show": "light", "green": 7, "red": 4, "view": {"dbs": ["#db:에너지 기록"], "period": "today"}}]},
+      {"title": "아침 점검", "w": 2, "parts": [
+        {"kind": "form", "props": ["#prop:깨어 있을 시간", "#prop:에너지"], "write": {"dbs": ["#db:아침 점검"]}},
+        {"kind": "metric", "label": "오늘 쓸 수 있는 시간(분)", "agg": "last", "of": "#prop:쓸 수 있는 시간", "view": {"dbs": ["#db:아침 점검"], "period": "today"}}]},
+      {"title": "최근 7일 컨디션", "w": 2, "parts": [{"kind": "chart", "agg": "avg", "of": "$cond", "target": 7, "view": {"dbs": ["$sleep"], "period": "last7"}}]},
+      {"title": "최근 7일 에너지", "w": 2, "parts": [{"kind": "chart", "agg": "avg", "of": "#prop:에너지", "target": 7, "view": {"dbs": ["#db:에너지 기록"], "period": "last7"}}]}
+    ]}
+  ]
+}

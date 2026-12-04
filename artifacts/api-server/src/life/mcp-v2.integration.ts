@@ -114,3 +114,16 @@ test('the old planner\'s records can be cleared on request', async () => {
   assert.deepEqual(await clearLegacy(owner), {cleared: 1});
   assert.equal(await legacyCount(owner), 0);
 });
+
+test('a relation named in a carried token resolves, and an update shows only what it changes', async () => {
+  const p = await call<Proposed>('propose_change', {summary: '담은 것만 보기', records: [
+    {op: 'create', kind: 'property', ref: '$uses', body: {name: '담은 것', kind: 'relation'}},
+    {op: 'create', kind: 'lens', body: {name: '들고 온 일정이 담은 것', where: [{on: 'id', op: 'is', value: '@carried:$uses'}]}},
+    {op: 'update', id: '#db:하루 일과', patch: {icon: '🗓'}}]});
+  assert.equal(p.ok, true, p.errors.join(' / '));
+  assert.ok(p.diff.includes('고치기: DB "하루 일과" — icon'), p.diff.join(' / '));
+  await call('apply_change', {change: p.change});
+  const ws = await call<{properties: {id: string; name: string}[]; lenses: {name: string; where: {value: unknown}[]}[]}>('get_workspace');
+  const uses = ws.properties.find(x => x.name === '담은 것')!.id;
+  assert.equal(ws.lenses.find(x => x.name === '들고 온 일정이 담은 것')!.where[0]!.value, `@carried:${uses}`);
+});

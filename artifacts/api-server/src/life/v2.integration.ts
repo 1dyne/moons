@@ -29,7 +29,7 @@ test('a whole small workspace: properties, a database, items, a rule that runs o
   assert.equal(t.logicalDay, '2026-12-01', 'an item lands on the day of its day role');
   await make('rule', {name: '끝내면 축하', on: {kind: 'enter'}, source: {dbs: [db.id], where: [{role: 'done', op: 'is', value: '@done'}]}, do: [{do: 'notify', text: '{title} 끝'}]});
   const done = await saveV2(owner, t.id, {kind: 'item', baseRevision: t.revision, body: {...(t as Item).body, values: {...(t as Item).body.values, [state.id]: 'did'}}});
-  assert.deepEqual(done.effects, [{kind: 'notify', text: '첫 줄 끝', item: t.id}]);
+  assert.deepEqual(done.effects.map(e => ({...e, rule: undefined})), [{kind: 'notify', text: '첫 줄 끝', item: t.id, rule: undefined}]);
   const ws = await loadWorkspace(owner);
   const {value} = await import('@workspace/lit-core');
   assert.equal(value(ws, ws.items.get(g.id)!, pct.id), 100);

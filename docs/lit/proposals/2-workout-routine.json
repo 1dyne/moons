@@ -1,0 +1,35 @@
+{
+  "summary": "루틴에 할 운동 담기 → 그날 일과를 열면 운동 탭에 그 운동들, 운동 대시보드와 루틴 트래커",
+  "records": [
+    {"op": "create", "kind": "property", "ref": "$moves", "body": {"name": "운동", "kind": "relation", "desc": "이 일정에서 할 운동 종목", "relation": {"db": "#db:운동 종목", "many": true}}},
+    {"op": "create", "kind": "property", "ref": "$setPart", "body": {"name": "세트 부위", "kind": "formula", "desc": "이 세트 종목의 부위", "formula": {"op": "rollup", "via": "#prop:종목", "back": false, "agg": "last", "of": "#prop:부위"}}},
+    {"op": "update", "id": "#db:루틴", "patch": {"properties": ["#prop:이름", "#prop:요일", "#prop:예상", "$moves"]}},
+    {"op": "update", "id": "#db:하루 일과", "patch": {"properties": ["#prop:이름", "#prop:날짜", "#prop:시작", "#prop:끝", "#prop:상태", "#prop:고정 일정", "#prop:예상", "#prop:분류", "#prop:못 한 이유", "#prop:목표", "#prop:소요", "#prop:예상 대비", "$moves"]}},
+    {"op": "update", "id": "#db:세트", "patch": {"properties": ["#prop:종목", "#prop:무게", "#prop:횟수", "#prop:힘든 정도", "#prop:지난번 무게", "#prop:시작", "$setPart"]}},
+    {"op": "update", "id": "#rule:오늘 요일의 루틴을 하루 일과로", "patch": {"do": [
+      {"do": "createEach", "dbs": ["#db:하루 일과"], "link": "#prop:루틴", "values": {"#prop:상태": {"set": "todo"}, "#prop:예상": {"copy": "#prop:예상"}, "#prop:날짜": {"today": true}, "#prop:이름": {"copy": "#prop:이름"}, "$moves": {"copy": "$moves"}}}]}},
+    {"op": "update", "id": "#rule:운동 일과를 열면 운동 페이지로", "patch": {"name": "운동을 담은 일과를 열면 운동 페이지로", "source": {"dbs": ["#db:하루 일과"], "where": [{"prop": "$moves", "op": "filled"}]}}},
+    {"op": "create", "kind": "rule", "body": {"name": "종목을 열면 세트 기록지", "on": {"kind": "open"}, "source": {"dbs": ["#db:운동 종목"]}, "do": [
+      {"do": "openForm", "dbs": ["#db:세트"], "props": ["#prop:무게", "#prop:횟수", "#prop:힘든 정도"], "link": "#prop:종목", "values": {"#prop:시작": {"now": true}}, "title": "{title} 세트"}]}}
+  ],
+  "pages": [
+    {"id": "#page:홈"}, {"id": "#page:오늘"}, {"id": "#page:목표"}, {"id": "#page:컨디션"},
+    {"id": "#page:운동", "widgets": [
+      {"title": "오늘 할 운동", "w": 2, "style": "filled", "parts": [
+        {"kind": "list", "label": "누르면 세트 기록", "view": {"dbs": ["#db:운동 종목"], "where": [{"on": "id", "op": "is", "value": "@carried:$moves"}], "show": ["#prop:부위", "#prop:최고 무게"]}},
+        {"kind": "timer", "label": "휴식", "steps": [{"name": "휴식", "min": 2}]}]},
+      {"title": "세트 기록", "w": 2, "parts": [{"kind": "form", "props": ["#prop:종목", "#prop:무게", "#prop:횟수", "#prop:힘든 정도"], "write": {"dbs": ["#db:세트"], "values": {"#prop:시작": {"now": true}}}}]},
+      {"title": "최근 7일 부위별 세트", "w": 4, "parts": [{"kind": "breakdown", "agg": "count", "show": "heat", "view": {"dbs": ["#db:세트"], "period": "last7", "group": "$setPart"}}]},
+      {"title": "부위별 마지막 운동", "w": 2, "parts": [{"kind": "breakdown", "agg": "ago", "view": {"dbs": ["#db:세트"], "period": "last30", "group": "$setPart"}}]},
+      {"title": "최근 30일 세트 수", "w": 2, "parts": [{"kind": "chart", "agg": "count", "view": {"dbs": ["#db:세트"], "period": "last30"}}]},
+      {"title": "오늘 세트", "w": 4, "parts": [{"kind": "table", "view": {"dbs": ["#db:세트"], "period": "day", "show": ["#prop:종목", "#prop:무게", "#prop:횟수", "#prop:힘든 정도", "#prop:지난번 무게"]}}]},
+      {"title": "종목", "w": 4, "parts": [{"kind": "table", "view": {"dbs": ["#db:운동 종목"], "show": ["#prop:부위", "#prop:최고 무게"], "edit": ["#prop:부위"]}}]}
+    ]},
+    {"id": "#page:루틴", "widgets": [
+      {"title": "루틴 트래커", "w": 4, "style": "filled", "parts": [{"kind": "tracker", "of": "#prop:루틴", "view": {"dbs": ["#db:루틴"]}}]},
+      {"title": "오늘 루틴", "w": 2, "parts": [{"kind": "checklist", "view": {"dbs": ["#db:하루 일과"], "period": "day", "where": [{"prop": "#prop:루틴", "op": "filled"}], "show": ["$moves"]}}]},
+      {"title": "이번 주 달성", "w": 2, "parts": [{"kind": "metric", "agg": "doneRatio", "show": "ring", "view": {"dbs": ["#db:하루 일과"], "period": "week", "where": [{"prop": "#prop:루틴", "op": "filled"}]}}]},
+      {"title": "루틴 목록", "w": 4, "parts": [{"kind": "table", "view": {"dbs": ["#db:루틴"], "show": ["#prop:요일", "#prop:예상", "$moves"], "edit": ["#prop:요일", "#prop:예상", "$moves"]}}]}
+    ]}
+  ]
+}

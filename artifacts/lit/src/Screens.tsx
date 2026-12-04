@@ -85,29 +85,46 @@ export function TemplatesScreen() {
 }
 
 const FONTS: [string, string][] = [['pretendard', '고딕'], ['plex', 'IBM Plex'], ['serif', '명조'], ['hand', '손글씨']];
+// One-tap looks. Each sets every skin value; the user can still change any one after.
+const PRESETS: [string, v2.Skin][] = [
+  ['종이', {accent: '#3a66b8', background: '#f4f3ef', surface: '#ffffff', ink: '#25272a', font: 'pretendard', radius: 10, card: 'line'}],
+  ['밤', {accent: '#8fb4ff', background: '#15171c', surface: '#1f232b', ink: '#e8e9ec', font: 'pretendard', radius: 12, card: 'flat'}],
+  ['숲', {accent: '#2f7d5b', background: '#eef2ec', surface: '#fbfdf9', ink: '#1f2a24', font: 'plex', radius: 14, card: 'shadow'}],
+  ['복숭아', {accent: '#e0685a', background: '#fbf1ea', surface: '#fffaf6', ink: '#3a2a26', font: 'hand', radius: 18, card: 'shadow'}],
+  ['먹', {accent: '#111111', background: '#ffffff', surface: '#ffffff', ink: '#111111', font: 'serif', radius: 0, card: 'line'}],
+  ['보라 밤', {accent: '#c3a6ff', background: '#1b1726', surface: '#262035', ink: '#ece6f7', font: 'plex', radius: 16, card: 'flat'}],
+];
 export function SkinScreen() {
   const {screen, saveScreen, settings, toast} = useLit(), s = screen.skin, set = (x: Partial<typeof s>) => void saveScreen({...screen, skin: {...s, ...x}});
   const [legacy, setLegacy] = useState<number | null>(null);
   useEffect(() => { void fetch('/api/life/v2/legacy', {credentials: 'include'}).then(r => r.json()).then(r => setLegacy(r.count ?? 0)).catch(() => {}); }, []);
   return <div className="editor">
     <p className="muted small">시간대 {settings.tz} · 하루는 {settings.dayBoundary}에 바뀌어요</p>
+    <div className="presets" role="group" aria-label="테마">{PRESETS.map(([n, p]) => <button key={n} className={`preset ${p.background === s.background && p.accent === s.accent ? 'on' : ''}`} onClick={() => set(p)}
+      style={{background: p.background, color: p.ink, fontFamily: undefined, borderRadius: Math.max(4, p.radius)}}><i style={{background: p.surface}}><b style={{background: p.accent}} /></i>{n}</button>)}</div>
     {(['accent', 'background', 'surface', 'ink'] as const).map(k => <label key={k}><span className="k">{{accent: '강조색', background: '바탕', surface: '카드', ink: '글자'}[k]}</span><input type="color" value={s[k]} onChange={e => set({[k]: e.target.value})} /></label>)}
     <label><span className="k">글꼴</span><select value={s.font} onChange={e => set({font: e.target.value})}>{FONTS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>
     <label><span className="k">모서리</span><input type="range" min={0} max={24} value={s.radius} onChange={e => set({radius: Number(e.target.value)})} /></label>
+    <label><span className="k">카드 테두리</span><select value={s.card} onChange={e => set({card: e.target.value as v2.Skin['card']})}><option value="line">얇은 선</option><option value="shadow">그림자</option><option value="flat">없음</option></select></label>
+    <p className="muted small">위젯마다 모양(카드·선·없음·채움)과 색은 페이지를 고칠 때 위젯 설정에서 바꿔요. 페이지 구성·부품·조건부 모양도 모두 고칠 수 있어요.</p>
     {!!legacy && <fieldset><legend>예전 플래너 기록</legend><p className="small">예전 lit에서 쓰던 기록 {legacy}개가 남아 있어요. 새 lit에는 보이지 않아요.</p>
       <button className="danger small" onClick={async () => { if (prompt('지우려면 “지우기”를 입력하세요. (이력은 서버에 남아요)') !== '지우기') return; const r = await fetch('/api/life/v2/legacy/clear', {method: 'POST', credentials: 'include', headers: {'content-type': 'application/json'}, body: JSON.stringify({confirm: 'clear'})}).then(x => x.json()); toast(`${r.cleared ?? 0}개를 지웠어요`); setLegacy(0); }}>예전 기록 지우기</button></fieldset>}
   </div>;
 }
 
-/** A rule asked for a form (기록지 열기): saving it adds one item, linked back to the item that started the rule. */
+/** A rule asked for a form (기록지 열기): saving it adds one item (linked back to the item that started the rule), or
+ * fills the started-and-not-ended one. A form with one pick-one field (a rating, a select) saves on the pick. */
 export function FormModal() {
-  const {form, closeForm, ws, save, today, toast} = useLit(), [vals, setVals] = useState<Record<string, v2.CellValue>>({});
+  const {form, closeForm, ws, submitForm, today, toast} = useLit(), [vals, setVals] = useState<Record<string, v2.CellValue>>({});
   useEffect(() => setVals({}), [form]);
   if (!form) return null;
   const props = form.props.map(id => ws.properties.get(id)).filter(p => !!p);
+  const send = async (v: Record<string, v2.CellValue>) => { if (await submitForm(form, v, today)) { toast('기록했어요'); closeForm(); } };
+  const oneTap = props.length === 1 && (props[0]!.body.kind === 'rating' || props[0]!.body.kind === 'select');
   return <Sheet title={form.title || '기록하기'} onClose={closeForm}>
-    <div className="form">{props.map(p => <label key={p!.id}><span className="k">{p!.body.name}</span><ValueInput p={p!} value={vals[p!.id] ?? null} onChange={v => setVals(x => ({...x, [p!.id]: v}))} /></label>)}
-      <div className="row"><button className="primary" onClick={async () => { const body = newItemBody(ws, form.dbs, form.title, today, {...form.values, ...Object.fromEntries(Object.entries(vals).filter(([, v]) => v !== null))}); if (await save('item', body)) { toast('기록했어요'); closeForm(); } }}>저장</button><button className="ghost" onClick={closeForm}>나중에</button></div>
+    <div className={`form ${oneTap ? 'one-tap' : ''}`}>{props.map(p => <label key={p!.id}><span className="k">{p!.body.name}</span><ValueInput p={p!} value={vals[p!.id] ?? null}
+      onChange={v => { const next = {...vals, [p!.id]: v}; setVals(next); if (oneTap && v !== null) void send(next); }} /></label>)}
+      <div className="row">{!oneTap && <button className="primary" onClick={() => void send(vals)}>저장</button>}<button className="ghost" onClick={closeForm}>나중에</button></div>
     </div>
   </Sheet>;
 }

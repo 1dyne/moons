@@ -188,7 +188,9 @@ function RuleEditor({id, done}: {id: string | null; done: (id: string | null) =>
         {a.do === 'effect' && <select value={a.name} onChange={e => act(i, {...a, name: e.target.value})}>{EFFECTS.map(x => <option key={x}>{x}</option>)}</select>}
         {a.do === 'openForm' && <><IdPicker label="채울 칸" ids={propList(ws, p => p.body.kind !== 'formula')} value={a.props} onChange={props => act(i, {...a, props})} />
           <label><span className="k">제목</span><input value={a.title} onChange={e => act(i, {...a, title: e.target.value})} /></label>
-          <label><span className="k">원래 항목과 잇는 칸</span><select value={a.link ?? ''} onChange={e => act(i, {...a, link: e.target.value || null})}><option value="">(안 이음)</option>{propList(ws, p => p.body.kind === 'relation').map(([pid, n]) => <option key={pid} value={pid}>{n}</option>)}</select></label></>}
+          <label><span className="k">원래 항목과 잇는 칸</span><select value={a.link ?? ''} onChange={e => act(i, {...a, link: e.target.value || null})}><option value="">(안 이음)</option>{propList(ws, p => p.body.kind === 'relation').map(([pid, n]) => <option key={pid} value={pid}>{n}</option>)}</select></label>
+          <label><span className="k">어디에 적을까</span><select value={a.into} onChange={e => act(i, {...a, into: e.target.value as 'new' | 'open'})}><option value="new">새 줄로</option><option value="open">시작만 있고 끝나지 않은 줄에 (없으면 새 줄)</option></select></label>
+          <span className="k">저장할 때 함께 적을 값</span><ValuesEditor values={a.values} onChange={values => act(i, {...a, values})} /></>}
         {a.do === 'goTo' && <><select value={a.page} onChange={e => act(i, {...a, page: e.target.value})}>{screen.pages.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><label className="inline"><input type="checkbox" checked={a.carry} onChange={e => act(i, {...a, carry: e.target.checked})} /> 항목을 들고 가기</label></>}
         <button className="ghost small" onClick={() => set({do: d.do.filter((_, j) => j !== i)})}>✕</button>
       </div>)}

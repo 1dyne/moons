@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {ulid, v2, type AnyRecord, type LifeRecord} from '@workspace/life-contract';
-import {aggregate, applyValues, nest, title, buildWorkspace, evalSignal, expr, inferDatabase, itemView, mergeProperty, onItemWrite, onMoment, parseCapture, preview, query, suggestions, tidyReport, value, withItem, type Ctx, type Item} from './index.ts';
+import {aggregate, applyValues, carriedIds, formValues, matches, nest, openItemIn, optionsOf, planRule, title, buildWorkspace, evalSignal, expr, inferDatabase, itemView, mergeProperty, onItemWrite, onMoment, parseCapture, preview, query, suggestions, tidyReport, value, withItem, type Ctx, type Item} from './index.ts';
 
 // The tests build their own databases. Words like 하루 일과 or 목표 appear only here, never in the engine.
 let n = 0;
@@ -161,7 +161,7 @@ test('signals compare a measurement with a number or with another signal, and ru
   const t2 = rec('item', {dbs: [p.daily.id], values: {[p.est.id]: 60}}, '2026-11-17');
   const after = withItem(before, t2);
   assert.equal(evalSignal(after, tooMuch.id, ctx).met, true);
-  assert.deepEqual(onItemWrite(before, after, null, t2, ctx).map(x => x.effects[0]), [{kind: 'notify', text: '오늘 계획이 넘쳐요', item: null}]);
+  assert.deepEqual(onItemWrite(before, after, null, t2, ctx).map(x => x.effects[0]), [{kind: 'notify', text: '오늘 계획이 넘쳐요', item: null, rule: warn.id}]);
 });
 
 test('tidy: similar names are pointed out; merging moves values and every reference', () => {
@@ -248,4 +248,43 @@ test('a day-start rule can bring yesterday’s unfinished lines to today and cou
   assert.equal(byItem[a.id]![p.day.id], '2026-11-17');
   assert.equal(byItem[a.id]![times.id], 1);
   assert.equal(byItem[d.id]![times.id], 3);
+});
+
+test('a plan links to what it uses; a page shows those items: the carried item, else the ones the shown day holds', () => {
+  const p = planner();
+  const kind = prop('부위', 'select', {options: [{id: 'a', name: '가'}, {id: 'b', name: '나'}]});
+  const uses = prop('쓰는 것', 'relation'), whichOne = prop('무엇', 'relation');
+  const things = rec('database', {name: '것들', properties: [p.title.id, kind.id]});
+  const x = rec('item', {dbs: [things.id], values: {[p.title.id]: 'x', [kind.id]: 'a'}}), y = rec('item', {dbs: [things.id], values: {[p.title.id]: 'y', [kind.id]: 'b'}});
+  const plan = rec('item', {dbs: [p.daily.id], values: {[p.title.id]: 'T1', [uses.id]: [x.id]}}, '2026-11-17');
+  const logs = rec('database', {name: '기록', properties: [p.title.id, whichOne.id, p.start.id, p.end.id]});
+  const viaRel = prop('그 부위', 'formula', {formula: {op: 'rollup', via: whichOne.id, back: false, agg: 'last', of: kind.id}});
+  const log1 = rec('item', {dbs: [logs.id], values: {[whichOne.id]: [y.id]}}, '2026-11-14');
+  const ws = buildWorkspace([...Object.values(p), kind, uses, whichOne, things, x, y, plan, logs, viaRel, log1] as AnyRecord[]);
+  const cond: v2.Cond = v2.Cond.parse({on: 'id', op: 'is', value: `@carried:${uses.id}`});
+  assert.deepEqual([...carriedIds(ws, cond.value, ctx)!], [x.id], 'nothing carried: what the shown day holds');
+  assert.equal(matches(ws, ws.items.get(x.id)!, cond, ctx), true);
+  assert.equal(matches(ws, ws.items.get(y.id)!, cond, {...ctx, carried: plan.id}), false);
+  assert.equal(matches(ws, ws.items.get(x.id)!, cond, {...ctx, day: '2026-11-18'}), false, 'another day holds nothing');
+  assert.deepEqual(optionsOf(ws, viaRel.id).map(o => o.id), ['a', 'b'], 'a formula reading a select through a relation groups by its options');
+  assert.equal(value(ws, ws.items.get(log1.id)!, viaRel.id), 'b');
+  assert.equal(aggregate(ws, [ws.items.get(log1.id)!], 'ago', null, 0, ctx), 3, 'ago: days since the latest');
+  assert.equal(aggregate(ws, [], 'ago', null, 0, ctx), null);
+});
+
+test('a form can fill the item that was started and not ended, writing the moment of saving', () => {
+  const p = planner();
+  const score = prop('점수', 'rating', {max: 10});
+  const log = rec('database', {name: '기록', properties: [p.title.id, p.start.id, p.end.id, score.id]});
+  const started = rec('item', {dbs: [log.id], values: {[p.start.id]: '2026-11-16T14:30:00.000Z'}}, '2026-11-16');
+  const old = rec('item', {dbs: [log.id], values: {[p.start.id]: '2026-11-10T14:30:00.000Z'}}, '2026-11-10');
+  const closed = rec('item', {dbs: [log.id], values: {[p.start.id]: '2026-11-16T15:00:00.000Z', [p.end.id]: '2026-11-16T16:00:00.000Z'}}, '2026-11-16');
+  const ask = rec('rule', {on: {kind: 'time', at: '07:30'}, do: [{do: 'openForm', dbs: [log.id], props: [score.id], into: 'open', values: {[p.end.id]: {now: true}}}]});
+  const ws = buildWorkspace([...Object.values(p), score, log, started, old, closed, ask] as AnyRecord[]);
+  assert.equal(openItemIn(ws, [log.id], ctx)?.id, started.id, 'the recent one without an end (not the closed one, not one from a week ago)');
+  const eff = planRule(ws, ask.id, null, ctx).effects[0]!;
+  assert.equal(eff.kind, 'openForm');
+  if (eff.kind !== 'openForm') return;
+  assert.equal(eff.into, 'open');
+  assert.deepEqual(formValues(ws, eff.write, null, ctx), {[p.end.id]: ctx.now.toISOString()});
 });

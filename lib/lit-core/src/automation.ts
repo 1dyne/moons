@@ -26,9 +26,10 @@ export type Write =
   | {op: 'create'; dbs: string[]; values: Record<string, V>}
   | {op: 'archive'; id: string};
 export type Effect =
-  | {kind: 'notify'; text: string; item: string | null}
+  | {kind: 'notify'; text: string; item: string | null; rule: string}
   | {kind: 'effect'; name: string; item: string | null}
-  | {kind: 'openForm'; dbs: string[]; props: string[]; values: Record<string, V>; title: string; item: string | null}
+  // values: known now (the link). write: resolved when the form is saved (now = the moment of saving).
+  | {kind: 'openForm'; dbs: string[]; props: string[]; values: Record<string, V>; write: Record<string, v2.ValueExpr>; into: 'new' | 'open'; title: string; item: string | null}
   | {kind: 'goTo'; page: string; item: string | null};
 export type Plan = {rule: string; mode: 'auto' | 'suggest'; item: string | null; writes: Write[]; effects: Effect[]};
 
@@ -56,9 +57,9 @@ export function planRule(ws: Workspace, ruleId: string, item: Item | null, ctx: 
       const exists = [...ws.items.values()].some(x => a.dbs.every(d => x.body.dbs.includes(d)) && itemDay(ws, x) === ctx.today && (Array.isArray(x.body.values[a.link]) ? (x.body.values[a.link] as string[]).includes(item.id) : x.body.values[a.link] === item.id));
       if (!exists) writes.push({op: 'create', dbs: a.dbs, values: {...resolveAll(ws, a.values, item, ctx), [a.link]: [item.id]}});
     } else if (a.do === 'archive' && item && !item.body.archived) writes.push({op: 'archive', id: item.id});
-    else if (a.do === 'notify') effects.push({kind: 'notify', text: fill(ws, a.text, item), item: item?.id ?? null});
+    else if (a.do === 'notify') effects.push({kind: 'notify', text: fill(ws, a.text, item), item: item?.id ?? null, rule: r.id});
     else if (a.do === 'effect') effects.push({kind: 'effect', name: a.name, item: item?.id ?? null});
-    else if (a.do === 'openForm') effects.push({kind: 'openForm', dbs: a.dbs, props: a.props, values: a.link && item ? {[a.link]: [item.id]} : {}, title: fill(ws, a.title, item), item: item?.id ?? null});
+    else if (a.do === 'openForm') effects.push({kind: 'openForm', dbs: a.dbs, props: a.props, values: a.link && item ? {[a.link]: [item.id]} : {}, write: a.values, into: a.into, title: fill(ws, a.title, item), item: item?.id ?? null});
     else if (a.do === 'goTo') effects.push({kind: 'goTo', page: a.page, item: a.carry ? item?.id ?? null : null});
   }
   return {rule: r.id, mode: r.body.mode, item: item?.id ?? null, writes, effects};
@@ -146,6 +147,24 @@ export function preview(ws: Workspace, ruleId: string, ctx: Ctx): Plan[] {
 /** Suggestions: what suggest-mode rules would change now. Computed, never stored; the user accepts one by one. */
 export function suggestions(ws: Workspace, ctx: Ctx): Plan[] {
   return [...ws.rules.values()].filter(r => r.body.enabled && r.body.mode === 'suggest' && (r.body.on.kind === 'enter' || r.body.on.kind === 'change')).flatMap(r => preview(ws, r.id, ctx));
+}
+/** Values a form writes when it is saved (now = the moment of saving, today = the day shown). */
+export function formValues(ws: Workspace, exprs: Record<string, v2.ValueExpr>, item: Item | null, ctx: Ctx): Record<string, V> {
+  return resolveAll(ws, exprs, item, {...ctx, today: ctx.day ?? ctx.today});
+}
+/** The item of these databases that was started and not ended yet (a start without an end), newest first.
+ * A form set to fill it ('open') writes there instead of adding a new item — something started earlier, ended by
+ * a check-in later. Only items of the last two days count, so a forgotten one does not catch everything. */
+export function openItemIn(ws: Workspace, dbs: string[], ctx: Ctx): Item | null {
+  const starts = ws.byRole.get('start') ?? [], ends = ws.byRole.get('end') ?? [], since = Date.parse(ctx.now.toISOString()) - 2 * 86400000;
+  let best: Item | null = null, bestAt = '';
+  for (const x of ws.items.values()) {
+    if (x.body.archived || !dbs.length || !dbs.every(d => x.body.dbs.includes(d))) continue;
+    const st = starts.map(id => x.body.values[id]).find(v => typeof v === 'string' && v) as string | undefined;
+    if (!st || Date.parse(st) < since || ends.some(id => { const v = x.body.values[id]; return v !== undefined && v !== null && v !== ''; })) continue;
+    if (st > bestAt) { best = x; bestAt = st; }
+  }
+  return best;
 }
 /** Apply an update to an item body (pure). */
 export function applyValues(body: v2.ItemBody, values: Record<string, V>): v2.ItemBody {

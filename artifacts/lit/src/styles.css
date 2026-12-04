@@ -338,3 +338,43 @@ table.grid td input, table.grid td select { width: 100%; }
 .notes p { margin: 4px 0 0; white-space: pre-wrap; }
 .note-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .note-head button { margin-left: auto; }
+
+/* Derived from the skin: muted text and lines follow ink and background (works for dark looks too). */
+.app { --muted: color-mix(in srgb, var(--ink) 58%, var(--bg)); --line: color-mix(in srgb, var(--ink) 15%, var(--bg)); }
+.app.card-shadow .widget { border-color: transparent; box-shadow: 0 1px 2px rgb(0 0 0 / .06), 0 6px 18px rgb(0 0 0 / .06); }
+.app.card-flat .widget { border-color: transparent; }
+.app input, .app select, .app textarea, .app button { color: inherit; }
+
+/* Theme presets */
+.presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin: 8px 0 14px; }
+.preset { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; border: 2px solid transparent; font-size: 13px; }
+.preset i { display: block; width: 100%; height: 26px; border-radius: 6px; position: relative; }
+.preset i b { position: absolute; left: 6px; top: 8px; width: 28px; height: 10px; border-radius: 5px; }
+.preset.on { border-color: var(--accent); }
+
+/* Breakdown as tiles: darker = more (or more recent) */
+.heat { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.heat-tile { --lv: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: calc(var(--radius) * .6); min-height: 58px;
+  background: color-mix(in srgb, var(--accent) calc(var(--lv) * 85%), var(--surface)); color: var(--ink); transition: background .3s; }
+.heat-tile span { font-size: 13px; font-weight: 600; }
+.heat-tile b { font-size: 12px; font-weight: 500; opacity: .8; }
+.heat-tile.none { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); color: var(--muted); }
+.heat-tile.deep { color: var(--surface); }
+
+/* Tracker: rows × days */
+.tracker { display: flex; flex-direction: column; gap: 4px; overflow-x: auto; }
+.tr-row { display: grid; grid-template-columns: minmax(72px, 1.4fr) repeat(var(--n), minmax(22px, 1fr)) 32px; gap: 4px; align-items: center; }
+.tr-head i { font-style: normal; font-size: 11px; color: var(--muted); text-align: center; }
+.tr-head i.today { color: var(--accent); font-weight: 700; }
+.tr-head b { font-size: 11px; color: var(--muted); font-weight: 500; text-align: center; }
+.tr-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-cell { aspect-ratio: 1; padding: 0; border: none; border-radius: calc(var(--radius) * .4); background: color-mix(in srgb, var(--ink) 7%, var(--surface)); min-height: 22px; }
+.tr-cell:disabled { cursor: default; }
+.tr-cell.open { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); }
+.tr-cell.done { background: var(--accent); }
+.tr-cell.skip { background: color-mix(in srgb, var(--ink) 20%, var(--surface)); }
+.tr-streak { text-align: center; font-size: 13px; color: var(--accent); }
+
+/* A form with one pick-one field: bigger targets, saves on the pick */
+.form.one-tap .chips { gap: 8px; }
+.form.one-tap .chip { min-width: 40px; min-height: 40px; font-size: 16px; }

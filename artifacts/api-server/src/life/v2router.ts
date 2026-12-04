@@ -5,6 +5,8 @@ import {guest} from '../moons/lib/server/v5/workspace-store.ts';
 import {WorkspaceError} from '../moons/lib/server/v5/types.ts';
 import {limited} from '../moons/lib/server/http.ts';
 import {getSettings, recordHistory} from './store.ts';
+import {applyChange, discardChange, listChanges, proposeChange, undoChange} from './harness.ts';
+import {forget, recall} from './notes.ts';
 import {pushKey, pushStatus, sendTest, startLitClock, subscribe, unsubscribe} from './push.ts';
 import {acceptSuggestion, clearLegacy, legacyCount, getScreen, installTemplate, putScreen, ctxOf, deleteV2, listSuggestions, loadWorkspace, mergeProperties, previewRule, runMoment, saveV2, suggestDatabase, understand} from './v2.ts';
 
@@ -77,5 +79,14 @@ export function lifeV2Router(checkOrigin: (req: Request) => void) {
   router.post('/push/subscribe', route(async (req, _res, owner) => subscribe(owner, req.body ?? {})));
   router.post('/push/unsubscribe', route(async (req, _res, owner) => unsubscribe(owner, String(req.body?.endpoint ?? ''))));
   router.post('/push/test', route(async (req, _res, owner) => sendTest(owner, String(req.body?.endpoint ?? ''))));
+  // Changes agents proposed through the connector (harness.ts): the user sees, applies, discards or undoes them here too.
+  router.get('/changes', route(async (_req, _res, owner) => ({changes: await listChanges(owner, 50)})));
+  router.post('/changes', route(async (req, res, owner) => { res.status(201); return proposeChange(owner, req.body?.change ?? {}, String(req.body?.agent ?? '').slice(0, 60)); }));
+  router.post('/changes/:id/apply', route(async (req, _res, owner) => applyChange(owner, String(req.params.id))));
+  router.post('/changes/:id/discard', route(async (req, _res, owner) => discardChange(owner, String(req.params.id))));
+  router.post('/changes/:id/undo', route(async (req, _res, owner) => undoChange(owner, String(req.params.id), req.body?.force === true)));
+  // Notes agents left (notes.ts).
+  router.get('/notes', route(async (_req, _res, owner) => ({notes: await recall(owner, {limit: 200})})));
+  router.delete('/notes/:id', route(async (req, _res, owner) => forget(owner, String(req.params.id))));
   return router;
 }

@@ -304,14 +304,13 @@
 
 | 도구 | 하는 일 |
 |---|---|
-| `lit_guide` | 문법 사전(English/한국어), 만드는 순서 |
-| `get_workspace` | DB 정의 · 규칙 · 상황 · 페이지 요약 |
-| `save_database` | DB 만들기/고치기 (속성·역할·선택지) |
-| `query_items` | DB에서 필터·기간으로 읽기 (계산 속성 포함) |
-| `save_items` · `delete_items` | 항목 여러 개 쓰기/지우기 |
-| `save_rule` · `save_signal` | 규칙·상황 |
-| `save_pages` | 페이지·위젯 배치 (새 버전) |
-| `install_template` | 템플릿 설치 |
+| `lit_guide` | 일하는 순서 · 변경 제안 형식 · 문법 사전(English/한국어) |
+| `get_workspace` · `get_page` | 구조 요약·최근 메모·기다리는 제안 / 페이지 하나의 전체 내용 |
+| `remember` · `recall` · `forget` | 다른 대화에서 알게 된 진행·사실·선호·계획 메모 |
+| `query_items` · `save_items` · `delete_items` | 항목(일정·할 일·기록) 바로 읽고 쓰기 |
+| `propose_change` · `apply_change` · `undo_change` · `list_changes` | 구조·디자인 변경은 하네스로만 ([HARNESS.md](HARNESS.md)) |
+| `preview_rule` · `suggestions` · `tidy` | 규칙 미리보기 · 제안 규칙 · 정리 |
+| `list_templates` · `install_template` · `set_timezone` | 템플릿 · 시간대 |
 
 지금의 도구(할 일 전용 `list_tasks` 등)는 v2에서 쓰지 않는다. 항목은 모두 `query_items` / `save_items`로.
 

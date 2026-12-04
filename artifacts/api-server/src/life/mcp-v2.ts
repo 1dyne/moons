@@ -5,7 +5,9 @@ import {v2} from '@workspace/life-contract';
 import {evalSignal, itemView, periodRange, query, tidyReport, type SourceLike} from '@workspace/lit-core';
 import {WorkspaceError} from '../moons/lib/server/v5/types.ts';
 import {deleteRecord, getSettings, putSettings} from './store.ts';
-import {acceptSuggestion, ctxOf, getScreen, installTemplate, listSuggestions, loadWorkspace, localId, mergeProperties, previewRule, putScreen, saveV2} from './v2.ts';
+import {acceptSuggestion, ctxOf, getScreen, installTemplate, listSuggestions, loadWorkspace, mergeProperties, previewRule, saveV2} from './v2.ts';
+import {applyChange, listChanges, proposeChange, undoChange} from './harness.ts';
+import {NOTE_KINDS, forget, noteTopics, recall, remember} from './notes.ts';
 
 // lit v2 for Claude (docs/lit/V2_DESIGN.md §5): the same grammar the screen uses. Claude reads the user's structure,
 // proposes, and builds with the user's OK. Nothing here knows any template; templates are data files.
@@ -18,33 +20,62 @@ function templatesDir() {
 }
 const templateIndex = () => { const d = templatesDir(); return d ? JSON.parse(readFileSync(path.join(d, 'index.json'), 'utf8')) as {file: string; id: string; name: string; desc: string; requires: string[]}[] : []; };
 
-const guide = () => `lit v2 · 사용자가 lit 문법으로 직접 짓는 자동화 플래너
-문법 (English canonical · 한국어):
-- Property(속성): lit 전체에 하나뿐인 속성 사전. 종류 ${v2.PROPERTY_KINDS.join('·')}. 역할(Property role) ${v2.ROLES.join('·')}을 붙이면 lit이 뜻을 안다(day=어느 날, start/end=시간, done=달성, fixed=고정 일정). done 역할 select는 선택지마다 meaning done|open|skip.
-- Database(DB) = 태그: "이 태그 항목이 보통 가지는 칸". 항목은 DB 없이도, 여러 DB로도 있을 수 있다.
-- Item(항목): values는 속성 id → 값(이름이 아니라 id). select 값은 선택지 id. relation 값은 항목 id 배열.
-- Formula(계산 속성): diff(a−b, 시각이면 분) · rollup(via 연결, back=반대쪽, agg ${v2.AGGREGATES.join('|')}) · sameDay(같은 날 항목 모아 계산) · latest(지난번 값) · ifThen · expr("{속성id} - {속성id}").
-- Lens(모아보기): 저장한 필터(dbs + where). Cond: {prop|role, on:"value"|"db"|"text", op ${v2.OPS.join('|')}, value}. 특수 값 @today @yesterday @thisWeek @weekday @day @done @open @skip @none @carried.
-- Signal(상황): measure(source+of+agg+period) op compare({n} 또는 {signal}).
-- Rule(규칙): on enter|change|signal|dayStart|time|open → source/if → do set|create|createEach(하루 한 번 반복)|archive|notify|effect|openForm|goTo. mode auto|suggest.
-  set/create 값: {set:값} {copy:속성id} {now:true} {today:true} {link:true} {add:n}(그 항목의 지금 숫자 + n, 예: 넘어온 횟수 세기).
-  effect 이름: confetti·celebrate(화면 전체 꽃가루) · sparkle·pop(항목에서 반짝 + 체크 버튼 튀김) · glow·pulse·bounce·shake(항목 움직임).
-  dayStart·time 규칙은 lit 서버 시계가 사용자 시간대에서 하루 한 번 돌린다(앱을 안 열어도). 그 규칙의 notify는 알림을 켠 기기로 푸시된다.
-- 하위 항목: 같은 DB를 가리키는 relation 칸(예: "상위 항목", many:false)에 상위 항목 id를 넣는다. 상위의 진행률은 rollup(via 그 칸, back:true, agg doneRatio). 상위와 하위는 각자 날짜·달성 단계를 가진다(따로 체크하고 따로 미룬다). 상위를 하위에 맞춰 저절로 바꾸고 싶을 때만 사용자가 규칙을 만든다(on enter, where 하위 진행률 gte 100 → set 달성). 엔진은 항목을 쓰면 연결된 항목(양방향, 3단계)의 enter 규칙도 다시 본다. 하위 찾기: query_items({source:{where:[{prop:"<상위 칸 id>", op:"contains", value:"<상위 id>"}]}}).
-- Screen: pages → widgets(w 1~4칸) → parts(${v2.PART_KINDS.join('·')}), part.view = source + period('' 모든 날|day 보이는 날|today…) + show/edit/chips/group/nest(하위로 묶을 relation 칸)/sort/styles(조건부 모양 ${v2.LOOKS.join('|')}). metric.show number|bar|ring|light|moon(달이 차오름, doneRatio면 목표 없이 %).
-- Template: 예시로 조립해 둔 데이터. install_template 으로 설치하면 사용자 것으로 복사된다.
-지킬 것 (개인 공간):
-1. 먼저 get_workspace 로 지금 구조를 본다. 이미 있는 속성·DB를 다시 만들지 않는다(비슷한 이름은 tidy 결과를 본다).
-2. 이름·문구는 사용자가 말한 것만 쓴다. 지어내지 않는다. 설명용 예시 항목을 넣지 않는다.
-3. 구조를 바꾸기 전에 무엇을 만들지 짧게 보여 주고 OK를 받는다. 규칙은 preview_rule 로 영향을 보여 준다.
-4. 템플릿이 맞으면 list_templates → install_template 을 먼저 제안한다.
+const guide = () => `lit · 사용자가 lit 문법으로 직접 짓는 자동화 생활 관리 앱
+어떤 에이전트든 이 커넥터로 lit을 고친다. 일정·기록(항목)은 바로 쓰고, 구조·디자인은 "변경 제안"으로만 바꾼다.
+
+━ 일하는 순서 ━
+1. recall 로 사용자가 다른 대화에서 남긴 메모(진행 상황·선호·계획)를 먼저 읽는다. get_workspace 로 지금 구조를 본다.
+2. 대화에서 lit에 남길 만한 사실이 생기면 remember 로 남긴다(무엇을 어디까지 했는지, 막힌 곳, 바뀐 계획). 다음 에이전트가 이걸 보고 일정을 짠다.
+3. 일정·할 일·기록 = 항목: query_items 로 읽고 save_items / delete_items 로 바로 쓴다.
+4. 구조·디자인(속성·DB·모아보기·상황·규칙·페이지·위젯·스킨)을 바꿀 때:
+   a. propose_change 에 바꿀 것 전부를 한 번에 보낸다(이름으로 적는다, 아래 형식).
+   b. lit이 검사(빠진 연결, 지우면 깨지는 것, 같은 이름, 빈 위젯)하고 규칙은 사용자 실제 항목에 시험해 본 결과를 돌려준다.
+      errors 가 있으면 고쳐서 다시 propose_change. warnings 는 사용자에게 알린다.
+   c. diff · warnings · simulation 을 사용자에게 짧게 보여 주고 OK를 받는다.
+   d. OK면 apply_change(change). 사용자는 lit 메뉴 → 변경 내역에서도 보고 적용·되돌리기를 할 수 있다.
+   e. 마음에 안 들면 undo_change(change).
+5. 이름·문구는 사용자가 말한 것만 쓴다. 지어내지 않는다. 설명용 예시 항목을 넣지 않는다.
+
+━ propose_change 형식 ━
+{summary: "무엇을 왜 (사용자에게 보일 한 줄)",
+ records: [
+   {op:"create", kind:"property|database|lens|signal|rule", ref:"$이름표", body:{...}},
+   {op:"update", id:"#rule:아침 알림", patch:{바꿀 칸만}},
+   {op:"delete", id:"#lens:안 쓰는 모아보기"}],
+ pages: [ {id:"#page:홈"} 처럼 그대로 둘 페이지는 id만 · 고칠 페이지는 id + 바꿀 칸(name, widgets 전체) · 새 페이지는 id:"$새페이지" ],
+ removePages: ["페이지 이름"], skin: {accent:"#..", background:"#..", surface:"#..", ink:"#..", font, radius}}
+- pages 는 보낸 순서대로 맨 앞에 놓이고, 보내지 않은 페이지는 뒤에 그대로 남는다(removePages 로만 지운다).
+- 이름으로 가리키기(id 대신, 어디서든): "#prop:속성이름" "#db:DB이름" "#lens:이름" "#signal:이름" "#rule:이름" "#page:페이지이름" "#opt:속성이름/선택지이름". 같은 변경에서 만드는 것은 "$이름표"로 가리킨다. values 같은 객체의 키에도 쓸 수 있고 expr 안에서는 "{#prop:이름}".
+- 새 select 속성의 선택지 id는 비워도 된다(lit이 붙인다).
+- 예: 넘어온 횟수 세기
+  records:[{op:"create",kind:"property",ref:"$n",body:{name:"넘어온 횟수",kind:"number",unit:"번"}},
+   {op:"create",kind:"rule",body:{name:"어제 못 끝낸 일은 오늘로",on:{kind:"dayStart"},mode:"auto",
+     source:{dbs:["#db:하루 일과"],where:[{role:"day",op:"is",value:"@yesterday"},{role:"done",op:"is",value:"@open"}]},
+     do:[{do:"set",values:{"#prop:날짜":{today:true},"$n":{add:1}}}]}}]
+
+━ 문법 (English canonical · 한국어) ━
+- Property(속성): lit 전체에 하나뿐인 속성 사전. 종류 ${v2.PROPERTY_KINDS.join('·')}. 역할(role) ${v2.ROLES.join('·')}을 붙이면 lit이 뜻을 안다(day=어느 날, start/end=시간, done=달성, fixed=고정 일정). done 역할 select는 선택지마다 meaning done|open|skip.
+- Database(DB) = 태그: "이 태그 항목이 보통 가지는 칸". body {name, icon, desc, properties:[속성], focus}. 항목은 DB 없이도, 여러 DB로도 있을 수 있다.
+- Item(항목): values는 속성 id → 값. select 값은 선택지 id. relation 값은 항목 id 배열.
+- Formula(계산 속성): diff(a−b, 시각이면 분) · rollup(via 연결, back=반대쪽, agg ${v2.AGGREGATES.join('|')}) · sameDay(같은 날 항목 모아 계산) · latest(지난번 값) · ifThen · expr("{속성} - {속성}").
+- Lens(모아보기): 저장한 필터(dbs + where + sort). Cond: {prop|role, on:"value"|"db"|"text", op ${v2.OPS.join('|')}, value}. 특수 값 @today @yesterday @thisWeek @weekday @day @done @open @skip @none @carried.
+- Signal(상황): measure(dbs/lens/where + of + agg + period ${v2.PERIODS.join('|')}) op(lt|lte|gt|gte|is|isNot) compare({n} 또는 {signal}).
+- Rule(규칙): on enter|change|signal|dayStart|time|open (signal이면 on.signal, time이면 on.at "HH:MM") → source/if → do set|create|createEach(하루 한 번 반복)|archive|notify|effect|openForm|goTo. mode auto|suggest. enabled.
+  set/create 값: {set:값} {copy:속성} {now:true} {today:true} {link:true} {add:n}(그 항목의 지금 숫자 + n).
+  effect 이름: confetti·celebrate(화면 전체 꽃가루) · sparkle·pop(항목에서 반짝) · glow·pulse·bounce·shake(항목 움직임).
+  dayStart·time 규칙은 lit 서버 시계가 사용자 시간대에서 하루 한 번 돌린다(앱을 안 열어도). 그 notify는 알림을 켠 기기로 푸시된다.
+- 하위 항목: 같은 DB를 가리키는 relation 칸(many:false)에 상위 항목 id. 상위 진행률은 rollup(via 그 칸, back:true, agg doneRatio). 상위와 하위는 따로 체크하고 따로 미룬다. 하위 찾기: query_items({source:{where:[{prop:"<상위 칸 id>", op:"contains", value:"<상위 id>"}]}}).
+- Screen: pages → widgets({title, w 1~4칸, style card|line|plain|filled, accent, folded, parts}) → parts(${v2.PART_KINDS.join('·')}).
+  part: {kind, label, view:{source{lens,dbs,where}, period(''=모든 날|day=보이는 날|${v2.PERIODS.join('|')}), show[속성], edit[속성], chips, group, nest, sort, styles[{when, look ${v2.LOOKS.join('|')}, color}], limit}, write:{dbs, prop, values}, props, agg, of, signal, show number|bar|ring|light|moon, target, green, red, steps, text}.
+  지금 페이지 내용 전체는 get_page 로 읽는다.
+- Template: 예시로 조립해 둔 데이터. list_templates → install_template(사용자 OK 후).
 주소: ${litUrl()}`;
 
 const cell = v2.CellValue;
 export function registerLitV2Tools(tool: Tool) {
-  tool('lit_guide', 'lit v2 문법과 규칙(English/한국어). lit 도구를 쓰기 전에 한 번 읽는다.', {}, async () => guide());
+  tool('lit_guide', 'lit 사용 순서·변경 제안 형식·문법. lit 도구를 쓰기 전에 꼭 한 번 읽는다.', {}, async () => guide());
 
-  tool('get_workspace', '사용자가 정의한 구조 전체: 속성 사전·DB(태그)·모아보기·상황·규칙·페이지 요약, 오늘 날짜, 항목 수.', {}, async (_a, owner) => {
+  tool('get_workspace', '사용자가 정의한 구조 전체: 속성 사전·DB(태그)·모아보기·상황·규칙·페이지 요약, 오늘 날짜, 항목 수, 최근 메모, 적용 기다리는 변경 제안.', {}, async (_a, owner) => {
     const ws = await loadWorkspace(owner), ctx = await ctxOf(owner), screen = await getScreen(owner);
     const b = screen.body as v2.ScreenBody;
     return {url: litUrl(), today: ctx.today, items: ws.items.size,
@@ -52,18 +83,36 @@ export function registerLitV2Tools(tool: Tool) {
       databases: [...ws.databases.values()].map(d => ({id: d.id, ...d.body, count: [...ws.items.values()].filter(x => x.body.dbs.includes(d.id)).length})),
       lenses: [...ws.lenses.values()].map(l => ({id: l.id, ...l.body})), signals: [...ws.signals.values()].map(s => ({id: s.id, ...s.body, now: evalSignal(ws, s.id, ctx)})),
       rules: [...ws.rules.values()].map(r => ({id: r.id, ...r.body})),
-      pages: b.pages.map(p => ({id: p.id, name: p.name, widgets: p.widgets.map(w => ({id: w.id, title: w.title, w: w.w, parts: w.parts.map(x => x.kind)}))})), installed: Object.keys(b.installed)};
+      pages: b.pages.map(p => ({id: p.id, name: p.name, widgets: p.widgets.map(w => ({id: w.id, title: w.title, w: w.w, parts: w.parts.map(x => x.kind)}))})), installed: Object.keys(b.installed),
+      recentNotes: await recall(owner, {limit: 8}), pendingChanges: (await listChanges(owner, 10)).filter(c => c.status === 'proposed').map(c => ({id: c.id, summary: c.summary}))};
   });
 
-  const saver = (kind: v2.V2Kind) => async ({id, body}: {id?: string; body: unknown}, owner: string) => {
-    const out = await saveV2(owner, id ?? null, {kind, body});
-    return {id: out.record.id, revision: out.record.revision, effects: out.effects};
-  };
-  tool('save_property', '속성 하나를 만들거나(id 없이) 고친다(id). body: {name, kind, role?, desc?, unit?, options?[{id,name,color,meaning}], max?, relation?{db,many}, formula?}.', {id: z.string().optional(), body: z.record(z.unknown())}, saver('property'));
-  tool('save_database', 'DB(태그)를 만들거나 고친다. body: {name, icon?, desc?, properties: [속성 id], focus?}.', {id: z.string().optional(), body: z.record(z.unknown())}, saver('database'));
-  tool('save_lens', '모아보기(저장한 필터)를 만들거나 고친다. body: {name, dbs, where, archived?, sort?}.', {id: z.string().optional(), body: z.record(z.unknown())}, saver('lens'));
-  tool('save_signal', '상황을 만들거나 고친다. body: {name, measure:{dbs?,lens?,where?,of?,agg,period}, op, compare:{n}|{signal}}.', {id: z.string().optional(), body: z.record(z.unknown())}, saver('signal'));
-  tool('save_rule', '규칙을 만들거나 고친다. body: {name, enabled?, mode auto|suggest, on:{kind,signal?,at?}, source:{lens?,dbs,where}, if, do:[...]}. 켜기 전에 preview_rule 로 보여 준다.', {id: z.string().optional(), body: z.record(z.unknown())}, saver('rule'));
+  tool('get_page', '페이지 하나의 전체 내용(위젯·부품·보기 설정). 페이지를 고치는 제안을 쓰기 전에 읽는다. page: 페이지 id 또는 이름.', {page: z.string()}, async ({page}, owner) => {
+    const b = (await getScreen(owner)).body as v2.ScreenBody, ws = await loadWorkspace(owner);
+    const p = b.pages.find(x => x.id === page) ?? b.pages.find(x => x.name === page);
+    if (!p) throw new WorkspaceError(404, `없는 페이지: ${page}`);
+    const names: Record<string, string> = {};
+    for (const r of [...ws.properties.values(), ...ws.databases.values(), ...ws.lenses.values(), ...ws.signals.values()]) if (JSON.stringify(p).includes(r.id)) names[r.id] = `${r.kind}:${(r.body as {name: string}).name}`;
+    return {page: p, names, skin: b.skin};
+  });
+
+  tool('propose_change', '구조·디자인 변경을 제안한다(속성·DB·모아보기·상황·규칙·페이지·스킨). 이름으로 적은 변경 전부를 한 번에 보내면 lit이 검사하고 규칙을 실제 항목에 시험한 결과(diff·errors·warnings·simulation)와 change id를 돌려준다. 형식은 lit_guide. errors 가 없을 때만 apply_change 할 수 있다.',
+    {summary: z.string(), records: z.array(z.record(z.unknown())).max(80).optional(), pages: z.array(z.record(z.unknown())).max(20).optional(), removePages: z.array(z.string()).max(20).optional(), skin: z.record(z.unknown()).optional(), agent: z.string().max(60).optional()},
+    async ({agent, ...change}, owner) => {
+      const out = await proposeChange(owner, change, agent ?? '');
+      return {...out, next: out.ok ? '사용자에게 diff·warnings·simulation 을 보여 주고 OK를 받으면 apply_change({change}).' : 'errors 를 고쳐서 propose_change 를 다시 부른다.'};
+    });
+  tool('apply_change', '검사를 통과한 변경 제안을 적용한다. 반드시 사용자가 그 제안을 보고 OK한 뒤에 부른다. 한 번에 적용되고, 바꾸기 전 상태를 기억한다.', {change: z.string()}, async ({change}, owner) => applyChange(owner, change));
+  tool('undo_change', '적용한 변경을 되돌린다. 그 뒤에 같은 것을 또 고쳤으면 거절하고, force:true 면 그 수정까지 되돌린다(사용자 확인 후).', {change: z.string(), force: z.boolean().optional()}, async ({change, force}, owner) => undoChange(owner, change, force ?? false));
+  tool('list_changes', '최근 변경 제안과 적용·되돌림 내역.', {limit: z.number().int().min(1).max(100).optional()}, async ({limit}, owner) => ({changes: await listChanges(owner, limit ?? 20)}));
+
+  tool('remember', '다른 대화에서 알게 된 사용자의 상황을 lit에 메모로 남긴다: 무엇을 어디까지 했는지(progress), 사실(fact), 선호(preference), 계획(plan). 다음에 lit을 고치는 에이전트가 recall 로 읽고 일정·구조를 맞춘다. 사용자가 한 말에 근거한 것만 남긴다.',
+    {text: z.string(), topic: z.string().max(60).optional(), kind: z.enum(NOTE_KINDS).optional(), source: z.string().max(60).optional()},
+    async (n, owner) => remember(owner, n));
+  tool('recall', '사용자 메모 읽기(최근 것부터). topic·kind·search 로 좁힌다. lit을 고치기 전에 읽는다.',
+    {topic: z.string().optional(), kind: z.enum(NOTE_KINDS).optional(), search: z.string().optional(), limit: z.number().int().min(1).max(200).optional()},
+    async (o, owner) => ({notes: await recall(owner, o), topics: await noteTopics(owner)}));
+  tool('forget', '메모 하나를 지운다(사용자가 원할 때).', {id: z.string()}, async ({id}, owner) => forget(owner, id));
 
   tool('query_items', '항목 읽기(계산 속성 포함). source: {lens?, dbs?, where?}; period(today|yesterday|week|last7|month|last30|all) 또는 from/to(YYYY-MM-DD).',
     {source: z.record(z.unknown()).optional(), period: z.enum(v2.PERIODS).optional(), from: z.string().optional(), to: z.string().optional(), limit: z.number().int().min(1).max(500).optional()},
@@ -88,7 +137,10 @@ export function registerLitV2Tools(tool: Tool) {
       }
       return {saved: out};
     });
-  tool('delete_records', '항목·속성·DB·모아보기·상황·규칙을 지운다(이력은 남는다). 지우기 전에 사용자에게 확인한다.', {ids: z.array(z.string()).min(1).max(100)}, async ({ids}, owner) => {
+  tool('delete_items', '항목(일정·할 일·기록)을 지운다(이력은 남는다). 지우기 전에 사용자에게 확인한다. 구조는 propose_change 의 delete 로.', {ids: z.array(z.string()).min(1).max(100)}, async ({ids}, owner) => {
+    const ws = await loadWorkspace(owner);
+    const bad = ids.filter(id => !ws.items.has(id));
+    if (bad.length) throw new WorkspaceError(400, `항목이 아니거나 없어요: ${bad.join(', ')} (구조는 propose_change 로 지운다)`);
     for (const id of ids) await deleteRecord(owner, id);
     return {deleted: ids.length};
   });
@@ -96,20 +148,6 @@ export function registerLitV2Tools(tool: Tool) {
   tool('suggestions', '"제안만" 규칙들이 지금 바꾸고 싶은 것. accept 로 하나씩 적용.', {accept: z.object({rule: z.string(), item: z.string()}).optional()}, async ({accept}, owner) => accept ? acceptSuggestion(owner, accept.rule, accept.item) : {plans: await listSuggestions(owner)});
   tool('tidy', '정리 도우미: 비슷한 이름의 속성, 안 쓰는 속성, 태그 없는 항목, 항목 없는 DB. merge 를 주면 속성을 합친다(값·필터·규칙·계산이 따라감).',
     {merge: z.object({from: z.string(), into: z.string()}).optional()}, async ({merge}, owner) => merge ? mergeProperties(owner, merge.from, merge.into) : tidyReport(await loadWorkspace(owner)));
-  tool('save_pages', '페이지·위젯·부품 배치를 바꾼다(전체 pages 를 순서대로 보낸다, 새 버전). 이미 있는 페이지를 그대로 두려면 {id}만 보낸다(widgets를 빼면 지금 내용 유지, name을 빼면 이름 유지). 위젯 id·부품 id가 없으면 만든다. skin 은 바꿀 값만.',
-    {pages: z.array(z.record(z.unknown())).max(20), skin: z.record(z.unknown()).optional()}, async ({pages, skin}, owner) => {
-      const cur = (await getScreen(owner)).body as v2.ScreenBody;
-      // A page sent as {id} (no widgets) stays as it is: the connector sees pages only in summary, so it can reorder
-      // or add pages without rewriting the ones it does not touch.
-      const kept = (p: Record<string, unknown>) => { const old = cur.pages.find(x => x.id === p.id); return old ? {...old, ...p, widgets: p.widgets ?? old.widgets} : p; };
-      const withIds = pages.map(kept).map(p => ({...p, id: typeof p.id === 'string' && /^[a-z0-9]{1,16}$/.test(p.id) ? p.id : localId(),
-        widgets: ((p.widgets as Record<string, unknown>[] | undefined) ?? []).map(w => ({...w, id: typeof w.id === 'string' && /^[a-z0-9]{1,16}$/.test(w.id) ? w.id : localId(),
-          parts: ((w.parts as Record<string, unknown>[] | undefined) ?? []).map(x => ({...x, id: typeof x.id === 'string' && /^[a-z0-9]{1,16}$/.test(x.id) ? x.id : localId()}))}))}));
-      const next = v2.ScreenBody.safeParse({...cur, pages: withIds, skin: {...cur.skin, ...(skin ?? {})}});
-      if (!next.success) throw new WorkspaceError(400, `Invalid pages: ${next.error.issues[0]?.path.join('.')} ${next.error.issues[0]?.message}`);
-      const saved = await putScreen(owner, next.data);
-      return {revision: saved.revision, pages: next.data.pages.map(p => ({id: p.id, name: p.name}))};
-    });
   tool('list_templates', '설치할 수 있는 예시 템플릿(데이터)과 설치 여부.', {}, async (_a, owner) => {
     const installed = ((await getScreen(owner)).body as v2.ScreenBody).installed;
     return templateIndex().map(t => ({...t, installed: !!installed[t.id]}));

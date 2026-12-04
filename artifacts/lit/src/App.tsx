@@ -9,9 +9,10 @@ import {DataScreen} from './Data.tsx';
 import {FlowScreen, FormModal, SkinScreen, SuggestionsScreen, TemplatesScreen, TidyScreen} from './Screens.tsx';
 import {En, Toasts} from './ui.tsx';
 import {Reminders} from './Reminders.tsx';
+import {ChangesScreen} from './Changes.tsx';
 
-type View = 'page' | 'alerts' | 'flow' | 'data' | 'tidy' | 'suggest' | 'templates' | 'skin';
-const MENU: [View, string, string][] = [['alerts', '알림', 'Notifications'], ['flow', '흐름', 'Timeline'], ['data', '데이터', 'Data'], ['tidy', '정리', 'Tidy'], ['suggest', '제안', 'Suggestions'], ['templates', '템플릿', 'Templates'], ['skin', '꾸미기', 'Design']];
+type View = 'page' | 'alerts' | 'changes' | 'flow' | 'data' | 'tidy' | 'suggest' | 'templates' | 'skin';
+const MENU: [View, string, string][] = [['alerts', '알림', 'Notifications'], ['changes', '변경 내역', 'Changes'], ['flow', '흐름', 'Timeline'], ['data', '데이터', 'Data'], ['tidy', '정리', 'Tidy'], ['suggest', '제안', 'Suggestions'], ['templates', '템플릿', 'Templates'], ['skin', '꾸미기', 'Design']];
 const FONT: Record<string, string> = {pretendard: "'IBM Plex Sans KR', system-ui, sans-serif", plex: "'IBM Plex Sans KR', system-ui, sans-serif", serif: "'Gowun Batang', serif", hand: "'Gaegu', cursive"};
 
 export default function App() {
@@ -35,16 +36,24 @@ function Shell() {
   const go = (v: View) => { setView(v); setMenu(false); };
   const suggestCount = [...ws.rules.values()].filter(r => r.body.enabled && r.body.mode === 'suggest').length;
   const pg = screen.pages.find(p => p.id === page);
+  // Changes an agent proposed through the connector wait here for the user too.
+  const [pending, setPending] = useState(0);
+  useEffect(() => {
+    const check = () => void fetch('/api/life/v2/changes', {credentials: 'include'}).then(r => r.ok ? r.json() : null)
+      .then((o: {changes?: {status: string}[]} | null) => setPending(o?.changes?.filter(c => c.status === 'proposed').length ?? 0)).catch(() => {});
+    check(); window.addEventListener('lit:changes', check); window.addEventListener('focus', check);
+    return () => { window.removeEventListener('lit:changes', check); window.removeEventListener('focus', check); };
+  }, [view, menu]);
   return <div className="app" style={{'--accent': s.accent, '--bg': s.background, '--surface': s.surface, '--ink': s.ink, '--radius': `${s.radius}px`, '--font': FONT[s.font] ?? FONT.pretendard} as React.CSSProperties}>
     <header className="top">
       <button className="brand-btn" onClick={() => { if (front) setPage(front.id); go('page'); }} aria-label="lit 첫 페이지"><Moon size={28} /><span className="brand">lit</span></button>
       <nav className="tabs" aria-label="페이지">{screen.pages.filter(p => editing || p.widgets.length > 0).map(p => <button key={p.id} className={view === 'page' && p.id === page ? 'on' : ''} onClick={() => { setPage(p.id); go('page'); }}>{p.name}</button>)}
         {editing && <button className="ghost" onClick={() => { const id = newLocalId(); void saveScreen({...screen, pages: [...screen.pages, {id, name: `페이지 ${screen.pages.length + 1}`, widgets: []}]}); setPage(id); }}>+ 페이지</button>}</nav>
       {view === 'page' && <button className={`small ${editing ? 'primary' : ''}`} onClick={() => setEditing(!editing)}>{editing ? '편집 끝' : '편집'}</button>}
-      <button className="menu-btn" onClick={() => setMenu(!menu)} aria-label="메뉴" aria-expanded={menu}><span /><span /><span /></button>
+      <button className="menu-btn" onClick={() => setMenu(!menu)} aria-label={pending ? `메뉴 (확인 기다리는 변경 ${pending})` : '메뉴'} aria-expanded={menu}><span /><span /><span />{pending > 0 && <i className="dot" />}</button>
     </header>
     {menu && <div className="drawer-bg" onClick={() => setMenu(false)}><nav className="drawer" onClick={e => e.stopPropagation()}>
-      {MENU.map(([v, n, en]) => <button key={v} className={view === v ? 'on' : ''} onClick={() => go(v)}>{n} <En>{en}</En>{v === 'suggest' && suggestCount > 0 ? <span className="badge">규칙 {suggestCount}</span> : null}</button>)}
+      {MENU.map(([v, n, en]) => <button key={v} className={view === v ? 'on' : ''} onClick={() => go(v)}>{n} <En>{en}</En>{v === 'suggest' && suggestCount > 0 ? <span className="badge">규칙 {suggestCount}</span> : null}{v === 'changes' && pending > 0 ? <span className="badge">{pending}</span> : null}</button>)}
     </nav></div>}
     {editing && view === 'page' && pg && <div className="page-edit">
       <label><span className="k">페이지 이름</span><input value={pg.name} onChange={e => void saveScreen({...screen, pages: screen.pages.map(p => p.id === pg.id ? {...p, name: e.target.value || ' '} : p)})} /></label>
@@ -52,7 +61,7 @@ function Shell() {
       <button className="small danger" disabled={screen.pages.length < 2} onClick={() => { if (confirm('이 페이지를 지울까요? 데이터는 그대로예요.')) { void saveScreen({...screen, pages: screen.pages.filter(p => p.id !== pg.id)}); setPage(screen.pages[0]!.id); } }}>페이지 지우기</button>
     </div>}
     <main>{view === 'page' ? <PageView /> : <div className="screen"><h2>{MENU.find(m => m[0] === view)![1]} <En>{MENU.find(m => m[0] === view)![2]}</En></h2>
-      {view === 'flow' ? <FlowScreen /> : view === 'data' ? <DataScreen /> : view === 'tidy' ? <TidyScreen /> : view === 'suggest' ? <SuggestionsScreen /> : view === 'templates' ? <TemplatesScreen /> : view === 'alerts' ? <Reminders /> : <SkinScreen />}</div>}</main>
+      {view === 'flow' ? <FlowScreen /> : view === 'data' ? <DataScreen /> : view === 'tidy' ? <TidyScreen /> : view === 'suggest' ? <SuggestionsScreen /> : view === 'templates' ? <TemplatesScreen /> : view === 'alerts' ? <Reminders /> : view === 'changes' ? <ChangesScreen /> : <SkinScreen />}</div>}</main>
     <FormModal />
     <Toasts />
   </div>;

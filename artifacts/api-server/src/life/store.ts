@@ -138,6 +138,19 @@ export async function deleteRecord(owner: string, id: string) {
   });
 }
 
+/** Bring a deleted record back (undoing a change), with the body it had. */
+export async function restoreRecord(owner: string, id: string, body: unknown) {
+  await initLife();
+  return transaction(async db => {
+    const prior = (await db.query('select data from life_records where owner_id=$1 and id=$2 for update', [owner, id])).rows[0]?.data as AnyRecord | undefined;
+    if (!prior) throw new WorkspaceError(404, 'Record not found.');
+    const {revision} = await nextRevision(db, owner);
+    const record = {...prior, body: parseBody(prior.kind, body), revision, updatedAt: new Date().toISOString(), deletedAt: null} as AnyRecord;
+    await save(db, owner, record);
+    return record;
+  });
+}
+
 export type ListQuery = {from?: string; to?: string; basis?: 'logical_day' | 'due' | 'occurred'; kinds?: Kind[]; includeDeleted?: boolean; cursor?: string; limit?: number};
 /** Range reads. Undated kinds (goals, projects, routines) are always included unless kinds narrows them out. */
 export async function listRecords(owner: string, o: ListQuery = {}) {
